@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(n % 1 && Math.abs(n) < 100 ? 2 : 0);
 const stars = r => { const n = Math.round(r); return '★'.repeat(n) + '☆'.repeat(5 - n); };
 const STATION_NAME = { fridge: 'Fridge', counter: 'Counter', board: 'Cutting board', stove: 'Stove', grill: 'Grill', fryer: 'Fryer', oven: 'Pizza oven',
-  sink: 'Sink', dishmachine: 'Dish machine', trash: 'Bin', chopper: 'Auto-chopper', rack: 'Plate rack', pass: 'Pass', soda: 'Soda machine' };
+  extinguisher: 'Fire extinguisher', sink: 'Sink', dishmachine: 'Dish machine', trash: 'Bin', chopper: 'Auto-chopper', rack: 'Plate rack', pass: 'Pass', soda: 'Soda machine' };
 const COOK_VERB = { grill: 'Grill', fryer: 'Fry', stove: 'Boil' };
 
 export function partName(id) { return C.ITEMS[id]?.name || id; }
@@ -99,6 +99,9 @@ export function hintFor(g, t) {
   const s = t;
   const nm = STATION_NAME[s.type] || s.type;
   if (!s.owned) return { why: true, text: `${s.label || nm}: buy it in the shop ($${s.price})` };
+  if (s.fire) return h?.id === 'extinguisher' ? { text: '🧯 Put out the fire!' } : { why: true, text: '🔥 On fire! Get the extinguisher (back wall)' };
+  if (s.type === 'extinguisher') return h?.id === 'extinguisher' ? { text: 'Hang the extinguisher back up' } : h ? { why: true, text: 'Hands full' } : s.stored ? { text: 'Take the fire extinguisher' } : { why: true, text: 'Someone has it' };
+  if (h?.id === 'extinguisher') return { why: true, text: 'Use the extinguisher on a fire' };
   const sl = s.slots[0];
   switch (s.type) {
     case 'fridge': return h ? { why: true, text: 'Hands full' } : { text: 'Open the fridge' };
@@ -277,6 +280,8 @@ export function renderSummary(g, onNext) {
   ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}
   ${s.inspected ? `<div style="font-size:14px;margin-top:6px">📋 Health inspection: <b class="grade g${s.inspected.letter}">${s.inspected.letter}</b> ${s.inspected.issues.length ? '· ' + s.inspected.issues.join(', ') : '· Spotless kitchen!'}</div>` : ''}
   ${customLine(g, s)}
+  ${(s.stories || []).map(e => `<div style="font-size:14px;margin-top:6px">${e.icon} <b>${e.title}:</b> ${e.text}</div>`).join('')}
+  ${s.fires ? `<div style="font-size:14px;margin-top:6px;color:var(--red)">🔥 ${s.fires} kitchen fire${s.fires > 1 ? 's' : ''} today. Don’t leave burnt food on the heat (Smart Timers stop food burning).</div>` : ''}
   ${teamStrip(s)}
   ${s.walked > 5 ? `<div style="font-size:14px;margin-top:6px">👣 You walked <b>${fmtDist(s.walked)}</b> today. Your footprints will show on the floor during prep: rearrange stations to cut the long trips.</div>` : ''}</div></div>
   <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px">${s.hasReplay ? '<button class="btn alt" id="replaybtn">🎬 Watch the replay</button>' : ''}<button class="btn alt" id="postcard">📸 Postcard</button><button class="btn go" id="sumnext">Continue</button></div>`;
@@ -304,7 +309,11 @@ export function renderStats(g) {
     <span>Staff</span><b>${g.staffList.length}</b><span>Dishes on the menu</span><b>${g.menu.length}/${g.dishOrder.length}</b>
     <span>Distance walked</span><b>${fmtDist(st.walked || 0)}</b>
     <span>Goals</span><b>${g.goalIndex}/${C.GOALS.length}${g.won ? ' 🥄' : ''}</b></div>
-    ${goal ? `<div style="font-size:13px;color:var(--muted)">Next: ${goal.text}</div>` : ''}`;
+    ${goal ? `<div style="font-size:13px;color:var(--muted)">Next: ${goal.text}</div>` : ''}
+    <div style="font-weight:800;margin:12px 0 4px">Stories</div>
+    <div style="font-size:13px;display:grid;gap:3px">${C.STORY_ORDER.map(id => { const d = C.STORIES[id], st = g.stories[id];
+      const status = st.done ? (st.result === 'ok' ? '✔ happy ending' : '✖ it didn’t work out') : st.stage ? `chapter ${st.stage + 1} of ${d.stages.length}` : g.day >= st.next ? 'could start any day now' : 'not yet';
+      return `<span>${d.icon} <b>${st.stage || st.done ? d.title : '???'}</b> · ${status}</span>`; }).join('')}</div>`;
 }
 
 export const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -346,7 +355,10 @@ export function renderPaper(g) {
   if (!last && g.stats.days) { headline = `Another day at Order Up!`; story = `${g.stats.served} diners fed so far. Reputation stands at ${g.rep.toFixed(1)} stars.`; }
   if (last) {
     const critic = last.reviews?.find(r => r.critic);
-    if (last.inspected) { const L = last.inspected.letter; headline = L === 'A' ? 'Inspector: Order Up! kitchen spotless' : L === 'B' ? 'Inspector gives Order Up! a B' : 'Health inspector slams Order Up!'; story = L === 'A' ? 'The city health inspector left with nothing to write down. An “A” now hangs in the window.' : `Notes from the inspection: ${last.inspected.issues.join('; ').toLowerCase() || 'general mess'}. The grade is posted in the window for every guest to see.`; }
+    const big = (last.stories || []).find(e => e.final);
+    if (big) { headline = big.headline; story = big.story; }
+    else if (last.fires) { headline = 'Fire at Order Up!'; story = `Diners fled as flames leapt from the kitchen yesterday. “${last.fires > 1 ? 'It happened more than once!' : 'Smoke everywhere,'}” said one guest. Nobody was hurt.`; }
+    else if (last.inspected) { const L = last.inspected.letter; headline = L === 'A' ? 'Inspector: Order Up! kitchen spotless' : L === 'B' ? 'Inspector gives Order Up! a B' : 'Health inspector slams Order Up!'; story = L === 'A' ? 'The city health inspector left with nothing to write down. An “A” now hangs in the window.' : `Notes from the inspection: ${last.inspected.issues.join('; ').toLowerCase() || 'general mess'}. The grade is posted in the window for every guest to see.`; }
     else if (critic) { headline = `Critic gives Order Up! ${'★'.repeat(Math.round(critic.stars))}`; story = `“${critic.text}” The city’s toughest food critic dropped in unannounced yesterday.`; }
     else if (last.served && last.revenue + last.tips >= g.stats.bestDay && g.stats.days > 1) { headline = 'Record day at Order Up!'; story = `${last.served} diners and $${Math.round(last.revenue + last.tips)} through the till: the best day yet.`; }
     else if (last.walkouts > last.served * 0.3) { headline = 'Queues, waits and walk-outs'; story = `${last.walkouts} hungry customers gave up yesterday. “The place needs more hands,” said one.`; }
@@ -455,4 +467,30 @@ function teamStrip(s) {
   if (!s.team?.length) return '';
   const top = s.eotd ? s.team.find(m => m.name === s.eotd.name && m.role === s.eotd.role) : null;
   return `<div class="team">${s.team.map(m => `<span class="mate ${m === top ? 'eotd' : ''}" title="${C.TRAITS[m.trait].name}">${C.TRAITS[m.trait].icon} <b>${esc(m.name)}</b> Lv ${m.level}${m.up ? ' <b class="up">⬆ level up!</b>' : ''}${m === top ? ' · 🏅 employee of the day' : ''}</span>`).join('')}</div>`;
+}
+
+// ------------------------------------------------------------------ daily challenge
+export function renderDaily(ch, best) {
+  const w = C.WEATHER[ch.weather];
+  const staff = ch.save.staff.length ? ch.save.staff.map(s => C.STAFF[s.role].name).join(', ') : 'just you';
+  $('dailycard').innerHTML = `<h2>🌍 Daily Challenge</h2>
+    <p class="sub">${ch.date} · the same shift for every player in the world. Same guests, same weather.</p>
+    <div class="dch"><div>
+      <div class="dname">${ch.name}</div><p>${ch.blurb}</p>
+      <p>${w.icon} <b>${w.name}.</b> ${w.blurb}</p>
+      <p><b>Staff:</b> ${staff}<br><b>Menu:</b> ${ch.save.menu.map(d => DISH_ICON[d]).join(' ')}</p>
+    </div><div class="scorehow"><b>Score</b><br>+1 per $ taken<br>+10 per guest served<br>−15 per walk-out<br>−50 per fire</div></div>
+    <p>${best != null ? `Your best today: <b>${best}</b> points.` : 'You haven’t played today’s challenge yet.'} One shift, no shop. Play as often as you like; your best score counts.</p>
+    <div style="display:flex;justify-content:flex-end;gap:10px"><button class="btn alt" id="dailyback">Back</button><button class="btn go" id="dailystart">Start the shift ▶</button></div>`;
+  $('daily').classList.add('show');
+}
+export function renderDailyResult(ch, s, sc, best, isBest) {
+  $('dailycard').innerHTML = `<h2>${isBest ? '🏆 New best!' : 'Shift over!'}</h2>
+    <p class="sub">Daily Challenge · ${ch.date} · ${ch.name}</p>
+    <div class="bigscore">${sc.total}<small>points</small></div>
+    <div class="stats" style="grid-template-columns:1fr auto;max-width:340px;margin:0 auto 12px">${sc.parts.map(([k, v]) => `<span>${k}</span><b class="${v < 0 ? 'neg' : 'pos'}">${v < 0 ? '−' : '+'}${Math.abs(v)}</b>`).join('')}</div>
+    <p style="text-align:center">${s.served} served · ${s.walkouts} walked out · ${s.avg ? s.avg.toFixed(1) + '★ average' : 'no ratings'} · best today: <b>${best}</b></p>
+    <p id="sharemsg" class="d" style="text-align:center;min-height:18px"></p>
+    <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap"><button class="btn alt" id="dailyshare">📋 Copy my score</button><button class="btn alt" id="dailyretry">↻ Try again</button><button class="btn go" id="dailyhome">Back to my restaurant</button></div>`;
+  $('daily').classList.add('show');
 }

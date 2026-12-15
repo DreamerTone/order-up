@@ -21,6 +21,7 @@ export class Game {
     this.events = [];
     this.seed = opts.seed ?? Math.floor(Math.random() * 1e9);
     this.rand = mulberry(this.seed);
+    this.arr = mulberry(this.seed ^ 0x5bd1e995);
     this.time = 0;
     this.load(save);
   }
@@ -36,7 +37,10 @@ export class Game {
     this.custom = (s.custom || []).map(d => ({ ...d }));
     this.refreshDishes();
     this.menu = (s.menu || C.DISH_ORDER.filter(d => C.DISHES[d].start)).filter(d => this.dishes[d]);
-    this.grade = s.grade || null;   // last health inspection { letter, day, issues }
+    this.grade = s.grade || null;
+    this.stories = {};
+    for (const id of C.STORY_ORDER) this.stories[id] = { stage: 0, next: C.STORIES[id].fromDay, table: null, done: false, ...(s.stories?.[id] || {}) };
+    this.viralDay = s.viralDay || 0;   // last health inspection { letter, day, issues }
     this.inspection = null;
     this.visitors = [];
     this.goalIndex = s.goalIndex ?? 0;
@@ -56,7 +60,7 @@ export class Game {
     return {
       v: 1, money: round2(this.money), day: this.day, rep: this.rep, owned: [...this.owned], counts: this.counts, menu: this.menu,
       goalIndex: this.goalIndex, stats: this.stats, staff: this.staffList.map(({ id, role, name, seed, trait, xp }) => ({ id, role, name, seed, trait, xp: Math.round(xp * 10) / 10 })), won: this.won,
-      layout: this.layout, friends: this.friends, worldSeed: this.worldSeed, custom: this.custom, grade: this.grade,
+      layout: this.layout, friends: this.friends, worldSeed: this.worldSeed, custom: this.custom, grade: this.grade, stories: this.stories, viralDay: this.viralDay,
       lastSummary: this.lastDay?.summary ? { ...this.lastDay.summary, dishes: undefined, team: undefined } : null,
     };
   }
@@ -72,6 +76,7 @@ export class Game {
       running: 0, fill: 0,
     }));
     this.rack = this.station('rack');
+    this.station('extinguisher').stored = true;
     this.rack.clean = this.totalPlates();
     this.sink = this.station('sink');
     this.tables = C.TABLES.map(d => {
@@ -169,6 +174,12 @@ export class Game {
       ? { at: this.forceInspection?.at ?? 40 + this.rand() * 170, state: 'pending', samples: [], stop: 0, wait: 0 } : null;
     this.today.inspected = null;
     this.today.frames = []; this.today.cast = {}; this.recT = 0;
+    this.today.fires = 0; this.today.stories = [];
+    this.storyVisit = null;
+    if (!this.storiesOff) {
+      const due = C.STORY_ORDER.filter(id => { const st = this.stories[id]; return !st.done && this.day >= st.next; });
+      if (due.length) this.storyVisit = { id: due[Math.floor(this.rand() * due.length)], at: 50 + this.rand() * (C.SERVICE_SECONDS - 140) };
+    }
     this.emit({ type: 'sfx', name: 'open' });
     this.emit({ type: 'toast', text: `Day ${this.day} - doors open!` });
   }
@@ -194,7 +205,7 @@ export class Game {
     const avg = td.ratings.length ? td.ratings.reduce((a, b) => a + b, 0) / td.ratings.length : 0;
     this.summary = { day: this.day, revenue: td.revenue, tips: td.tips, ingredients: td.ingredients, wages, rent, net, served: td.served,
       walkouts: td.walkouts, turnedAway: td.turnedAway, avg, rep: this.rep, reviews: td.reviews.slice(-4), dishes: td.dishes, inspected: td.inspected,
-      team, eotd: eotd && { name: eotd.name, role: eotd.role }, hasReplay: td.frames.length > 10,
+      team, eotd: eotd && { name: eotd.name, role: eotd.role }, fires: td.fires, stories: td.stories, viral: this.day + 1 === this.viralDay, hasReplay: td.frames.length > 10,
       weekday: this.dayName(), inRed: this.money < 0, walked: td.walked, friends: td.friends, weather: td.weather };
     this.lastDay = { heat: td.heat, walked: td.walked, summary: this.summary, frames: td.frames, cast: td.cast };
     this.stats.walked = (this.stats.walked || 0) + td.walked;
@@ -349,6 +360,8 @@ export class Game {
     const dirty = this.stations.reduce((n, s) => n + (s.dirty || 0), 0) + this.tables.reduce((n, t) => n + (t.party ? 0 : t.dirty), 0);
     if (dirty > 5) issues.push({ id: 'dirty', pen: Math.min(30, 4 * (dirty - 5) + 10), text: 'Dirty plates piling up' });
     if (this.rack.clean <= 0) issues.push({ id: 'plates', pen: 10, text: 'No clean plates' });
+    if (this.fireActive()) issues.push({ id: 'fire', pen: 45, text: 'A fire in the kitchen' });
+    else if (this.today?.fires) issues.push({ id: 'fire', pen: 15, text: 'Signs of a kitchen fire' });
     const messy = this.tables.filter(t => t.owned && !t.party && (t.dirty || t.cash)).length;
     if (messy >= 3) issues.push({ id: 'tables', pen: 12, text: 'Uncleared tables in the dining room' });
     const raw = this.stations.filter(s => s.type === 'counter' || s.type === 'pass').reduce((n, s) => n + s.slots.filter(sl => /_raw$/.test(sl.item.id)).length, 0);
@@ -454,7 +467,8 @@ export class Game {
       this.clock += dt;
       if (this.phase === 'service') {
         this.spawnTimer -= dt;
-        if (this.spawnTimer <= 0) { this.spawnParty(); this.spawnTimer = this.spawnInterval() * (0.6 + this.rand() * 0.8); }
+        if (this.spawnTimer <= 0) { this.spawnParty(); this.spawnTimer = this.spawnInterval() * (0.6 + this.arr() * 0.8); }
+        if (this.storyVisit && !this.storyVisit.done && this.clock >= this.storyVisit.at) { this.storyVisit.done = true; this.spawnParty({ story: this.storyVisit.id }); }
         for (const v of this.friendVisits) if (!v.done && this.clock >= v.at) { v.done = true; this.spawnParty({ friend: v.friend }); }
         if (this.inspection?.state === 'pending' && this.clock >= this.inspection.at) this.startInspection();
         if (this.clock >= C.SERVICE_SECONDS) {
@@ -528,7 +542,7 @@ export class Game {
     const variety = 1 + 0.06 * (this.menu.length - 3);
     const ramp = this.day === 1 ? 1.25 : 1;
     const week = C.WEEKDAY_DEMAND[(this.day - 1) % 7];
-    return 22 * ramp / (demand * variety * week * this.rush() * this.weather.demand);
+    return 22 * ramp / (demand * variety * week * this.rush() * this.weather.demand * (this.day === this.viralDay ? 1.4 : 1));
   }
 
   // ------------------------------------------------------------------ stations
@@ -536,6 +550,19 @@ export class Game {
     const timers = this.has('timers');
     for (const s of this.stations) {
       if (!s.owned) continue;
+      if (s.fire) {
+        s.fire.t += dt;
+        if (!s.fire.spread && s.fire.t >= C.FIRE.spread) {
+          s.fire.spread = true;
+          const next = this.stations.find(o => o.owned && !o.fire && o.z === s.z && Math.abs(o.x - s.x) === 1 && (C.COOK[o.type] || o.type === 'oven'));
+          if (next) this.ignite(next);
+        }
+        continue;
+      }
+      if ((C.COOK[s.type] || s.type === 'oven') && this.phase !== 'prep') {
+        for (const sl of s.slots) if (sl.item.id === 'burnt') { sl.burnT = (sl.burnT || 0) + dt; if (sl.burnT >= C.FIRE.after) { this.ignite(s); break; } }
+        if (s.fire) continue;
+      }
       if (C.COOK[s.type]) {
         for (const sl of s.slots) {
           const rec = C.COOK[s.type][sl.src];
@@ -563,6 +590,22 @@ export class Game {
         if (s.running >= 6) { this.rack.clean += s.dirty; s.dirty = 0; s.running = 0; this.emit({ type: 'sfx', name: 'ding', at: s }); }
       }
     }
+  }
+
+  fireActive() { return this.stations.some(s => s.fire); }
+  ignite(s) {
+    s.fire = { t: 0, spread: false };
+    if (this.today) this.today.fires++;
+    this.rep = Math.max(1, this.rep - C.FIRE.rep);
+    this.emit({ type: 'toast', text: `🔥 <b>Fire on the ${s.label || s.type}!</b> Grab the extinguisher from the back wall!`, cls: 'warn' });
+    this.emit({ type: 'sfx', name: 'burn', at: s });
+    this.emit({ type: 'float', x: s.x + 0.5, z: s.z + 0.5, text: 'FIRE!', color: '#ff6a3d' });
+  }
+  putOut(s) {
+    s.fire = null; s.slots = []; s.progress = 0;
+    this.emit({ type: 'spray', x: s.x + 0.5, z: s.z + 0.5 });
+    this.emit({ type: 'float', x: s.x + 0.5, z: s.z + 0.5, text: 'Fire out!', color: '#8ecae6' });
+    this.emit({ type: 'sfx', name: 'machine', at: s });
   }
 
   chopSpeed(actor) { return (this.has('knife') ? 1.4 : 1) * (actor.workMult || 1); }
@@ -653,6 +696,17 @@ export class Game {
     const isPlayer = actor === this.player;
     const take = (i = 0) => { const sl = s.slots.splice(i, 1)[0]; actor.hold = sl.item; this.emit({ type: 'sfx', name: 'pick' }); return null; };
     const addPlate = (plate, sl, idx) => { plate.parts.push(sl.item.id); s.slots.splice(idx, 1); this.emit({ type: 'sfx', name: 'plate' }); return null; };
+    if (s.fire) {
+      if (h?.id === 'extinguisher') { this.putOut(s); return null; }
+      return 'It’s on fire! Grab the extinguisher from the back wall.';
+    }
+    if (s.type === 'extinguisher') {
+      if (h?.id === 'extinguisher') { actor.hold = null; s.stored = true; this.emit({ type: 'sfx', name: 'put' }); return null; }
+      if (h) return 'Free your hands to grab the extinguisher.';
+      if (!s.stored) return 'Someone already has it.';
+      s.stored = false; actor.hold = { id: 'extinguisher' }; this.emit({ type: 'sfx', name: 'pick' }); return null;
+    }
+    if (h?.id === 'extinguisher') return 'Use it on a fire, or hang it back on the wall.';
 
     switch (s.type) {
       case 'fridge':
@@ -782,23 +836,26 @@ export class Game {
     const maxSeats = Math.max(...free.map(t => t.seats));
     const queue = this.parties.filter(p => p.state === 'arriving' || p.state === 'waiting').length;
     const friend = opts.friend || null;
-    if (queue >= 4 && !friend) { if (this.today) this.today.turnedAway++; return null; } // friends always queue up
-    const r = this.rand();
-    let size = friend ? (r < 0.6 ? 1 : 2) : r < 0.35 ? 1 : r < 0.75 ? 2 : r < 0.9 ? 3 : 4;
+    const story = opts.story ? C.STORIES[opts.story] : null;
+    if (queue >= 4 && !friend && !story) { if (this.today) this.today.turnedAway++; return null; } // friends always queue up
+    const r = this.arr();
+    let size = story ? story.cast.length : friend ? (r < 0.6 ? 1 : 2) : r < 0.35 ? 1 : r < 0.75 ? 2 : r < 0.9 ? 3 : 4;
     size = Math.min(size, maxSeats);
-    const critic = !friend && this.rep >= 4.3 && this.rand() < 0.08;
-    const p = { id: uid('p'), size, guests: [], state: 'arriving', table: null, order: null, patience: 0, maxPatience: 1, scores: [], claim: null, critic, friend };
+    const critic = !friend && !story && this.rep >= 4.3 && this.arr() < 0.08;
+    const p = { id: uid('p'), size, guests: [], state: 'arriving', table: null, order: null, patience: 0, maxPatience: 1, scores: [], claim: null, critic, friend,
+      story: story ? opts.story : null };
     for (let i = 0; i < size; i++) {
       const g = makeActor(uid('g'), 'guest', C.DOOR.x + 0.5 + (i % 2) * 0.4 - 0.2, C.D + 1.6 + i * 0.5);
-      g.seed = Math.floor(this.rand() * 1e6);
+      g.seed = story ? story.seeds[i] : Math.floor(this.arr() * 1e6);
       g.critic = critic && i === 0;
-      g.friend = friend && i === 0 ? friend.name : null;
+      g.friend = story ? story.cast[i] : friend && i === 0 ? friend.name : null;
       g.speed = 2.2;
       p.guests.push(g);
     }
     this.parties.push(p);
     this.emit({ type: 'sfx', name: 'door' });
     if (friend) this.emit({ type: 'toast', text: `👋 ${friend.name} just walked in!` });
+    if (story) this.emit({ type: 'toast', text: `${story.icon} ${this.storyText(opts.story, 'arrive')}`, cls: 'story' });
     this.queueTargets();
     return p;
   }
@@ -823,7 +880,7 @@ export class Game {
     if (p.patience && p.maxPatience && (p.state === 'waiting' || p.state === 'ready' || p.state === 'food')) p.scores.push(Math.max(0, p.patience / p.maxPatience));
     p.state = state;
     if (state === 'waiting' || state === 'ready' || state === 'food') {
-      p.maxPatience = (this.patienceFor(state) + (state === 'food' ? 8 * p.size : 0)) * (p.friend ? 1.25 : 1);
+      p.maxPatience = (this.patienceFor(state) + (state === 'food' ? 8 * p.size : 0)) * (p.friend ? 1.25 : 1) * (p.story ? C.STORIES[p.story].patience : 1);
       p.patience = p.maxPatience;
     } else { p.patience = 0; }
     p.timer = 0;
@@ -833,7 +890,7 @@ export class Game {
     for (const p of [...this.parties]) {
       p.timer = (p.timer || 0) + dt;
       if (p.patience > 0) {
-        const drain = p.critic ? 1.25 : 1;
+        const drain = (p.critic ? 1.25 : 1) * (this.fireActive() ? C.FIRE.panic : 1);
         p.patience -= dt * drain;
         if (p.patience <= 0) { this.partyLeaves(p, 1); continue; }
       }
@@ -1033,6 +1090,7 @@ export class Game {
         if (p.friend) this.today.friends.push(review);
       }
     }
+    if (p.story && stars != null) this.resolveStory(p, stars);
     if (t) {
       t.party = null;
       if (stars != null && stars <= 1) { t.dirty += t.served.filter(s => s.item.id === 'plate').length; t.served = t.served.filter(s => s.item.id === 'plate'); }
@@ -1148,7 +1206,10 @@ export class Game {
     }
     let r;
     try { r = w.gen.next(); } catch (e) { console.error('worker', w.role, e); r = { done: true }; }
-    if (r.done) { this.releaseClaims(w); w.gen = null; }
+    if (r.done) {
+      this.releaseClaims(w); w.gen = null;
+      if (w.hold?.id === 'extinguisher') { w.hold = null; this.station('extinguisher').stored = true; }
+    }
   }
 
   releaseClaims(w) {
@@ -1161,6 +1222,8 @@ export class Game {
   }
 
   findJob(w) {
+    const f = this.fireJob(w);
+    if (f) return f;
     switch (w.role) {
       case 'host': return this.hostJob(w);
       case 'waiter': return this.waiterJob(w, false);
@@ -1205,7 +1268,72 @@ export class Game {
     })();
   }
 
+  fireJob(w) {
+    if (w.role !== 'cook' && w.role !== 'washer') return null;
+    const ext = this.station('extinguisher');
+    if (!this.fireActive() || !ext.stored || ext.claim || w.hold) return null;
+    ext.claim = w;
+    const self = this;
+    return (function* () {
+      yield* self.goTo(w, ext);
+      if (self.interact(w, ext) !== null) return;
+      for (let s = self.stations.find(x => x.fire); s; s = self.stations.find(x => x.fire)) {
+        yield* self.goTo(w, s);
+        if (s.fire) self.interact(w, s);
+      }
+      yield* self.goTo(w, ext);
+      self.interact(w, ext);
+    })();
+  }
+
+  // ------------------------------------------------------------------ guest stories
+  storyText(id, key, extra = '') {
+    const st = this.stories[id], stage = C.STORIES[id].stages[Math.min(st.stage, C.STORIES[id].stages.length - 1)];
+    const t = st.table ? 'table ' + st.table.replace(/\D/g, '') : 'their table';
+    return (stage[key] || '').replace('{table}', t) + extra;
+  }
+  wantedTable(p) {
+    if (!p.story) return null;
+    const st = this.stories[p.story], stage = C.STORIES[p.story].stages[st.stage];
+    return stage?.table && st.table ? this.tables.find(t => t.id === st.table && t.owned && t.seats >= p.size) || null : null;
+  }
+  resolveStory(p, stars) {
+    const def = C.STORIES[p.story], st = this.stories[p.story];
+    if (st.done) return;
+    const stage = def.stages[st.stage];
+    const tableOk = !stage.table || !st.table || p.table?.id === st.table;
+    const ok = stars >= (stage.need || 4) && tableOk;
+    let text = this.storyText(p.story, ok ? 'ok' : 'bad', ok || tableOk ? '' : ' They really wanted their own table.');
+    const entry = { id: p.story, icon: def.icon, title: def.title, text, ok, final: false };
+    if (ok) {
+      if (st.stage === 0 && p.table) st.table = p.table.id;
+      st.stage++;
+      st.next = this.day + def.gap;
+      if (st.stage >= def.stages.length) {
+        st.done = true; st.result = 'ok'; entry.final = true;
+        entry.headline = stage.headline; entry.story = stage.story;
+        this.storyFinale(p.story);
+      }
+    } else if (stage.end) { st.done = true; st.result = 'fail'; }
+    else st.next = this.day + 2;
+    if (this.today) this.today.stories.push(entry);
+    this.emit({ type: 'toast', text: `${def.icon} ${text}`, cls: 'story' });
+    this.emit({ type: 'sfx', name: ok ? 'goal' : 'angry' });
+  }
+  storyFinale(id) {
+    if (id === 'date') this.rep = Math.min(5, this.rep + 0.1);
+    if (id === 'grump') { this.rep = Math.min(5, this.rep + 0.15); if (!this.friends.some(f => f.name === 'Henderson') && this.friends.length < C.MAX_FRIENDS) this.friends.push({ name: 'Henderson', fav: null, visits: 0 }); }
+    if (id === 'blogger') this.viralDay = this.day + 1;
+    if (id === 'kid') {
+      const n = this.staffList.filter(s => s.role === 'waiter').length;
+      if (n < C.MAX_STAFF.waiter) this.staffList.push({ id: uid('s'), role: 'waiter', name: 'Leo', seed: 3401, trait: 'quick', xp: 0 });
+      else if (this.friends.length < C.MAX_FRIENDS) this.friends.push({ name: 'Leo', fav: null, visits: 0 });
+    }
+  }
+
   freeTableFor(p) {
+    const want = this.wantedTable(p);
+    if (want && !want.party && !want.cash && !want.dirty && (!want.claim || want.claim.hold?.party === p)) return want;
     return this.tables.filter(t => t.owned && !t.party && !t.cash && !t.dirty && t.seats >= p.size && (!t.claim || t.claim.hold?.party === p))
       .sort((a, b) => a.seats - b.seats)[0] || null;
   }

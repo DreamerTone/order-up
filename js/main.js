@@ -179,7 +179,7 @@ async function boot() {
   $('sfxbtn').onclick = () => { A.setSfx(!A.audioState().sfxOn); syncAudioBtns(); };
   syncAudioBtns();
   $('skinbtn').onclick = () => { $('pause').classList.remove('show'); mode = 'paused-title'; refreshTitle(); $('title').classList.add('show'); };
-  $('quitbtn').onclick = () => { $('pause').classList.remove('show'); paused = false; mode = 'title'; if (game.phase !== 'service' && game.phase !== 'closing') persist(); refreshTitle(); $('hud').style.display = 'none'; $('title').classList.add('show'); };
+  $('quitbtn').onclick = () => { $('pause').classList.remove('show'); paused = false; mode = 'title'; if (game.challenge) { game = home || new Game(loadSave()); home = null; } if (game.phase !== 'service' && game.phase !== 'closing') persist(); refreshTitle(); $('hud').style.display = 'none'; $('title').classList.add('show'); };
   document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => { b.closest('.modal').classList.remove('show'); fridgeList = null; });
 
   function togglePause(force) {
@@ -206,7 +206,37 @@ async function boot() {
     game.fire(id); persist();
     UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire, friendsApi);
   }
-  function persist() { store.set(SAVE_KEY, JSON.stringify(game.save())); }
+  function persist() { if (!game.challenge) store.set(SAVE_KEY, JSON.stringify(game.save())); }
+
+  // ---------------------------------------------------------------- daily challenge (separate from your save)
+  const DAILY_KEY = 'orderup-daily-v1';
+  let home = null;
+  const readDaily = () => { try { return JSON.parse(store.get(DAILY_KEY) || '{}'); } catch { return {}; } };
+  function openDaily() {
+    const ch = C.challengeFor(params.get('date') || new Date().toISOString().slice(0, 10));
+    const rec = readDaily();
+    UI.renderDaily(ch, rec.date === ch.date ? rec.best : null);
+    $('dailystart').onclick = () => { A.initAudio(); A.startMusic(); startChallenge(ch); };
+    $('dailyback').onclick = () => $('daily').classList.remove('show');
+  }
+  function startChallenge(ch) {
+    if (!game.challenge) home = game;
+    game = new Game({ ...ch.save, goalIndex: C.GOALS.length }, { seed: ch.seed });
+    game.challenge = ch; game.weatherOverride = ch.weather; game.storiesOff = true; game.inspectorOff = true;
+    for (const id of ['title', 'daily', 'paper', 'shop', 'summary']) $(id).classList.remove('show');
+    $('hud').style.display = 'block'; mode = 'play'; paused = false; speed = 1;
+    setLayoutMode(false); world.showHeat = false;
+    UI.renderRecipes(game);
+    game.startDay();
+    UI.toast(`🌍 Daily Challenge: <b>${ch.name}</b>. Go!`, 'goal');
+  }
+  function endChallenge() {
+    game = home || new Game(loadSave()); home = null;
+    $('daily').classList.remove('show');
+    UI.renderRecipes(game);
+    if (game.phase === 'prep') showPaper();
+  }
+  $('dailybtn').onclick = () => openDaily();
 
   // ---------------------------------------------------------------- input
   const keys = new Set();
@@ -317,9 +347,29 @@ async function boot() {
     for (const e of game.events) {
       if (e.type === 'sfx') A.sfx(e.name);
       else if (e.type === 'float') world.floatText(e.x, e.z, e.text, e.color, e.small);
-      else if (e.type === 'toast') UI.toast(e.text);
+      else if (e.type === 'toast') UI.toast(e.text, e.cls);
+      else if (e.type === 'spray') world.puff(e.x, 1.1, e.z, 0xffffff, 14);
       else if (e.type === 'goal') UI.toast(`🎯 ${e.goal.text} <b>+$${e.goal.reward}</b>`, 'goal');
       else if (e.type === 'win') setTimeout(() => $('win').classList.add('show'), 600);
+      else if (e.type === 'summary' && game.challenge) {
+        A.sfx('close'); speed = 1;
+        const ch = game.challenge, s = game.summary;
+        s.fires = s.fires || 0;
+        const sc = C.challengeScore(s);
+        const rec = readDaily();
+        const prevBest = rec.date === ch.date ? rec.best : null;
+        const isBest = prevBest == null || sc.total > prevBest;
+        const best = isBest ? sc.total : prevBest;
+        store.set(DAILY_KEY, JSON.stringify({ date: ch.date, best }));
+        UI.renderDailyResult(ch, s, sc, best, isBest && prevBest != null);
+        $('dailyshare').onclick = async () => {
+          const text = `🍔 Order Up! Daily Challenge ${ch.date} (${ch.name}): ${sc.total} points · ${s.served} served · ${s.walkouts} walk-outs. Beat me: ${location.origin}${location.pathname}?daily`;
+          try { await navigator.clipboard.writeText(text); $('sharemsg').textContent = 'Copied! Paste it to your friends.'; }
+          catch { $('sharemsg').textContent = text; }
+        };
+        $('dailyretry').onclick = () => startChallenge(ch);
+        $('dailyhome').onclick = () => endChallenge();
+      }
       else if (e.type === 'summary') {
         A.sfx('close');
         speed = 1;
@@ -397,6 +447,25 @@ async function boot() {
     if (ui.startsWith('weather')) { game = new Game({ ...demoSave(), day: +(ui.split('-')[1] || 2), worldSeed: 1 }, { seed: 3 }); game.startDay(); for (let i = 0; i < 900; i++) game.update(1 / 30); game.events.length = 0; }
     if (ui === 'pause') { game = new Game(demoSave(), { seed: 3 }); togglePause(true); }
     if (ui === 'fridge') { game.startDay(); fridgeList = UI.openFridge(game, pickIngredient); }
+    if (ui === 'daily') openDaily();
+    if (ui === 'dailyresult') {
+      openDaily(); $('dailystart').click();
+      while (game.phase !== 'summary') game.update(1 / 30);
+      game.events = game.events.filter(e => e.type === 'summary');
+    }
+    if (ui === 'fire') {
+      game = new Game(demoSave(), { seed: 3 }); game.startDay(); game.spawnTimer = 1e9;
+      for (let i = 0; i < 60; i++) game.update(1 / 30);
+      game.ignite(game.station('grill1')); game.station('grill1').fire.t = 14.9;
+      for (let i = 0; i < 30 * 2; i++) game.update(1 / 30);
+      game.events = game.events.filter(e => e.type === 'toast');
+      game.player.x = 14.5; game.player.z = 1.5; game.interact(game.player, game.station('extinguisher'));
+    }
+    if (ui === 'story') {
+      game = new Game({ ...demoSave(), stories: { date: { stage: 2, next: 1, table: 't3' } } }, { seed: 3 }); game.startDay(); game.spawnTimer = 1e9;
+      game.spawnParty({ story: 'date' });
+      for (let i = 0; i < 30 * 4; i++) game.update(1 / 30);
+    }
     if (ui === 'replay') {
       game = new Game(demoSave(), { seed: 3 }); game.startDay();
       while (game.phase !== 'summary') game.update(1 / 30);
@@ -409,6 +478,8 @@ async function boot() {
       game.events = game.events.filter(e => e.type === 'summary');
     }
   }
+
+  if (params.has('daily') && !params.has('ui')) openDaily();
 
   // ---------------------------------------------------------------- loop
   $('loading').style.display = 'none';

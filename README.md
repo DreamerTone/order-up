@@ -15,6 +15,9 @@ Things you won't find in other cooking games:
 - **Health inspector.** From day 3 an inspector may turn up unannounced and walk your kitchen with a clipboard. Burnt food, piles of dirty plates, raw meat left out and messy tables all get written down. The grade (A, B or C) is posted by the front door, moves your reputation, and makes the next morning's paper.
 - **Watch the replay.** Every service is recorded. From the end-of-day summary you can watch a time-lapse of the whole day (4x, 10x or 25x) with the clock and the till ticking along: see where the queue built up and who was stuck where.
 - **Staff who grow.** Every hire has a personality (Speedy, Nimble hands, Cheerful, Quick learner, Night owl, Early bird) and earns experience from the work they actually do. Levels make them faster but they ask for a raise; the hardest worker is named Employee of the Day.
+- **Daily Challenge.** Every day (UTC) the whole world gets the same shift: same restaurant setup, same weather, the same guests walking in at the same moments whatever you do. Play it as often as you like, then copy your score and dare your friends to beat it. Open `?daily` to jump straight in.
+- **Guest stories.** A few guests come back over several visits with stories of their own: a first date that could end in a proposal (if you seat them at *their* table), a grump you can win over, a food blogger who can make you go viral, and a birthday kid who grows up to work for you. The paper reports the endings; the pause menu tracks the chapters.
+- **Kitchen fires.** Leave burnt food on the heat and it catches fire, spreads to the next station and scares the dining room. Grab the extinguisher off the back wall (cooks will too). Smart Timers stop food from burning in the first place.
 - **Postcards.** Save a framed snapshot of your restaurant, with the day's stats, from the end-of-day summary.
 
 ## Play

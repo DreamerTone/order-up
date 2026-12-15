@@ -30,7 +30,7 @@ function richGame(extra = {}) {
   const all = ['board2', 'stove1', 'grill2', 'fryer2', 'oven1', 'pass4', 't4', 't5'].concat(extra.fewTables ? [] : ['t6', 't7', 't8']);
   const g = new Game({ v: 1, money: 5000, day: 5, rep: 4, owned: all.concat(extra.owned || []), menu: extra.menu || [...C.DISH_ORDER], staff: extra.staff || [], counts: { plates: 4 } }, { seed: extra.seed ?? 3 });
   g.weatherOverride = 'sunny'; // scenario tests measure staff, not the forecast
-  g.inspectorOff = true;
+  g.inspectorOff = true; g.storiesOff = true;
   return g;
 }
 
@@ -252,7 +252,7 @@ async function all() {
   {
     const staff = [['host', 1], ['waiter', 2], ['washer', 3], ['cook', 4], ['cook', 5]].map(([role, seed]) => ({ id: 'x' + seed, role, name: role, seed }));
     const g = new Game({ v: 1, money: 500, day: 4, rep: 3.5, owned: ['grill2', 'fryer2', 'board2', 't4', 't5'], menu: ['burger', 'fries', 'drink', 'cheeseburger', 'salad', 'combo'], staff, counts: { plates: 2 } }, { seed: 11 });
-    g.weatherOverride = 'sunny'; g.inspectorOff = true;
+    g.weatherOverride = 'sunny'; g.inspectorOff = true; g.storiesOff = true;
     g.startDay();
     let guard = 0, errs = 0;
     const oe = console.error; console.error = (...a) => { errs++; oe(...a); };
@@ -504,6 +504,101 @@ async function all() {
     old.money = 999; old.buy('staff', 'waiter');
     check('new hires get a trait', !!C.TRAITS[old.staffList[1].trait]);
     check('traits and xp are saved', new Game(JSON.parse(JSON.stringify(lv3.save()))).staffList[0].xp === 60);
+  }
+
+  section('kitchen fires');
+  {
+    const g = richGame({}); g.startDay(); g.spawnTimer = 1e9;
+    const grill = g.station('grill1');
+    grill.slots.push({ item: { id: 'patty_raw' }, src: 'patty_raw', t: 0 });
+    sim(g, 7 + C.BURN_AFTER + 0.5);
+    check('food burns first', grill.slots[0]?.item.id === 'burnt');
+    const rep0 = g.rep;
+    sim(g, C.FIRE.after);
+    check('burnt food left on the heat catches fire', !!grill.fire && g.today.fires === 1);
+    check('a fire costs reputation', g.rep < rep0);
+    check('you can’t cook on a burning grill', typeof g.interact(g.player, grill) === 'string');
+    sim(g, C.FIRE.spread + 0.5);
+    check('fire spreads to the next station', !!g.station('grill2').fire || !!g.station('stove1').fire);
+    const P = g.player;
+    check('grab the extinguisher', g.interact(P, g.station('extinguisher')) === null && P.hold?.id === 'extinguisher' && !g.station('extinguisher').stored);
+    check('can’t put it on a counter', typeof g.interact(P, g.station('counter1')) === 'string');
+    for (const s of g.stations.filter(x => x.fire)) g.interact(P, s);
+    check('fires put out', !g.fireActive() && grill.slots.length === 0);
+    check('hang it back up', g.interact(P, g.station('extinguisher')) === null && g.station('extinguisher').stored && !P.hold);
+    const g2 = richGame({ staff: [{ id: 'c1', role: 'cook', name: 'c', seed: 1 }] }); g2.startDay(); g2.spawnTimer = 1e9;
+    g2.ignite(g2.station('fryer1'));
+    let guard = 0; while (g2.fireActive() && guard++ < 30 * 40) g2.update(1 / 30);
+    check('a cook puts out a fire on their own', !g2.fireActive());
+    guard = 0; while (!g2.station('extinguisher').stored && guard++ < 30 * 20) g2.update(1 / 30);
+    check('and puts the extinguisher back', g2.station('extinguisher').stored);
+    const g3 = richGame({}); g3.owned.add('timers'); g3.startDay(); g3.spawnTimer = 1e9;
+    g3.station('grill1').slots.push({ item: { id: 'patty_raw' }, src: 'patty_raw', t: 0 });
+    sim(g3, 40);
+    check('smart timers prevent fires', !g3.fireActive());
+  }
+
+  section('guest stories');
+  {
+    const g = new Game({ v: 1, money: 900, day: 2, rep: 4, owned: ['t4', 't5'] }, { seed: 5 });
+    check('stories start fresh', g.stories.date.stage === 0 && !g.stories.date.done);
+    const serve = (stars, table) => { // seat a story party and pretend they rated the meal
+      g.startDay(); g.spawnTimer = 1e9; g.storyVisit = null;
+      const p = g.spawnParty({ story: 'date' });
+      p.table = g.tables.find(t => t.id === table); p.state = 'eating';
+      g.partyLeaves(p, stars);
+      g.removeParty(p);
+      g.endDay(); g.phase = 'prep'; g.buildWorld();
+      return p;
+    };
+    const p = serve(4.5, 't3');
+    check('story party is the right size with names', p.size === 2 && p.guests[0].friend === 'Sam' && p.guests[1].friend === 'Alex');
+    check('first date success moves the story on', g.stories.date.stage === 1 && g.stories.date.table === 't3');
+    check('it shows in the summary', g.summary.stories.length === 1 && g.summary.stories[0].ok);
+    check('their table is remembered', g.wantedTable({ story: 'date', size: 2 })?.id === 't3');
+    serve(5, 't1');
+    check('wrong table: the anniversary isn’t a success', g.stories.date.stage === 1 && /own table/.test(g.summary.stories[0].text));
+    serve(4, 't3');
+    check('right table: anniversary success', g.stories.date.stage === 2);
+    serve(4, 't3');
+    check('the proposal needs 4.5 stars', g.stories.date.stage === 2 && !g.stories.date.done);
+    serve(5, 't3');
+    check('engaged! a happy ending', g.stories.date.done && g.stories.date.result === 'ok' && g.summary.stories[0].final);
+    const g2 = new Game(JSON.parse(JSON.stringify(g.save())));
+    check('stories are saved', g2.stories.date.done && g2.stories.date.table === 't3');
+
+    const gb = new Game({ v: 1, day: 5, rep: 4 }, { seed: 6 });
+    gb.startDay(); const pb = gb.spawnParty({ story: 'blogger' }); pb.state = 'eating'; gb.partyLeaves(pb, 5);
+    check('a viral post brings crowds the next day', gb.viralDay === 6);
+    const gk = new Game({ v: 1, day: 5, rep: 4, stories: { kid: { stage: 2, next: 1 } } }, { seed: 7 });
+    gk.startDay(); const pk = gk.spawnParty({ story: 'kid' }); pk.state = 'eating'; gk.partyLeaves(pk, 4.5);
+    check('Leo grows up and joins your team', gk.staffList.some(s => s.name === 'Leo' && s.role === 'waiter'));
+    let started = 0;
+    for (let seed = 1; seed <= 20; seed++) { const gg = new Game({ v: 1, day: 4 }, { seed }); gg.startDay(); if (gg.storyVisit) started++; }
+    check('a story visit is scheduled when one is due', started === 20);
+    const gs = new Game({ v: 1, day: 4 }, { seed: 1 }); gs.storiesOff = true; gs.startDay();
+    check('stories can be switched off (challenge mode)', !gs.storyVisit);
+  }
+
+  section('daily challenge');
+  {
+    const a = C.challengeFor('2026-12-15'), b = C.challengeFor('2026-12-15'), c = C.challengeFor('2026-12-16');
+    check('same date, same challenge', JSON.stringify(a) === JSON.stringify(b));
+    check('different date, different seed', a.seed !== c.seed);
+    const kinds = new Set(); for (let d = 1; d <= 28; d++) kinds.add(C.challengeFor(`2027-02-${String(d).padStart(2, '0')}`).id);
+    check('all challenge types come up', kinds.size === C.CHALLENGES.length);
+    const arrivals = (playerWalks) => {
+      const g = new Game({ ...a.save }, { seed: a.seed }); g.weatherOverride = a.weather; g.storiesOff = true; g.inspectorOff = true;
+      g.startDay();
+      const out = [];
+      const sp = g.spawnParty.bind(g);
+      g.spawnParty = (o) => { const p = sp(o); out.push(p ? Math.round(g.clock * 10) + ':' + p.size : 'x'); return p; };
+      for (let i = 0; i < 30 * 120; i++) { if (playerWalks) g.player.input = { x: Math.sin(i / 40), z: Math.cos(i / 55) }; g.update(1 / 30); }
+      return out.slice(0, 8).join(',');
+    };
+    check('the same guests arrive whatever the player does', arrivals(false) === arrivals(true), arrivals(false));
+    const sc = C.challengeScore({ revenue: 300, tips: 50, served: 30, walkouts: 4, fires: 1 });
+    check('score adds up', sc.total === 350 + 300 - 60 - 50, sc.total);
   }
 
   section('skins');

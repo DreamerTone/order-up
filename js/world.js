@@ -10,7 +10,7 @@ const MODEL_NAMES = ['counter', 'board', 'fridge', 'grill', 'fryer', 'stove', 'o
   'lettuce_chopped', 'tomato', 'tomato_chopped', 'cheese', 'potato', 'fries_raw', 'fries', 'pasta_raw', 'pasta_cooked', 'fish_raw',
   'fish_fried', 'steak_raw', 'steak_cooked', 'dough', 'pizza', 'soup', 'drink', 'cash', 'fire'];
 
-const STATION_MODEL = { counter: 'counter', board: 'board', fridge: 'fridge', grill: 'grill', fryer: 'fryer', stove: 'stove', oven: 'oven',
+const STATION_MODEL = { extinguisher: 'extinguisher_wall', counter: 'counter', board: 'board', fridge: 'fridge', grill: 'grill', fryer: 'fryer', stove: 'stove', oven: 'oven',
   sink: 'sink', dishmachine: 'dishwasher', rack: 'plates', trash: 'trash', soda: 'soda', pass: 'pass_counter', chopper: 'chopper' };
 // height of the surface items sit on
 const TOP = { counter: 0.93, board: 0.96, grill: 0.955, fryer: 0.94, stove: 1.21, oven: 1.37, sink: 0.93, dishmachine: 1.46, rack: 0.93,
@@ -71,6 +71,14 @@ export class World {
       onProgress?.(++done / MODEL_NAMES.length);
     }));
     try { await document.fonts.load('64px Shrikhand'); } catch { /* the sign falls back to a serif */ }
+    this.models.extinguisher = makeExtinguisher();
+    const wall = new THREE.Group();
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.5), new THREE.MeshStandardMaterial({ color: 0xc0392b }));
+    board.position.set(-0.44, 1.0, 0); wall.add(board);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.16, 0.36), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    sign.position.set(-0.4, 1.38, 0); wall.add(sign);
+    const ext = makeExtinguisher(); ext.name = 'ext'; ext.position.set(-0.3, 0.5, 0); wall.add(ext);
+    this.models.extinguisher_wall = wall;
     this.buildStatic();
   }
 
@@ -263,6 +271,7 @@ export class World {
   itemMesh(it) {
     const g = new THREE.Group();
     if (!it) return g;
+    if (it.id === 'extinguisher') { const e = this.model('extinguisher'); e.position.y = -0.35; g.add(e); return g; }
     if (it.id === 'plate') {
       g.add(this.model('plate'));
       const parts = [...it.parts];
@@ -308,6 +317,7 @@ export class World {
     for (const s of g.stations) {
       const v = this.stationViews.get(s.id);
       if (!v) continue;
+      if (s.type === 'extinguisher') { const e = v.root.getObjectByName('ext'); if (e) e.visible = !!s.stored; continue; }
       let key = s.slots.map(sl => this.itemKey(sl.item)).join('|');
       if (s.type === 'rack') key = 'clean' + s.clean;
       if (s.type === 'sink' || s.type === 'dishmachine') key = 'dirty' + s.dirty;
@@ -485,6 +495,11 @@ export class World {
       } else if (p.state === 'eating') this.bubble(p.id, at.x, y, at.z, '😋', 'mini dim');
     }
     for (const t of g.tables) if (t.owned && !t.party && t.cash) this.bubble('cash' + t.id, t.cx, 1.6, t.cz, `💵 $${t.cash.toFixed(0)}`, 'mini ok');
+    for (const s of g.stations) if (s.fire) this.bubble('fire' + s.id, s.x + 0.5, 2.05, s.z + 0.5, '🔥', 'call warn');
+    for (const p of g.parties) if (p.story && (p.state === 'waiting' || p.state === 'arriving')) {
+      const t = g.wantedTable?.(p);
+      if (t) this.bubble('st' + p.id, t.cx, 1.35, t.cz, `${C.STORIES[p.story].icon} ${C.STORIES[p.story].cast.join(' & ')}’s table`, 'mini call');
+    }
     for (const v of g.visitors || []) if (g.inspection?.actor === v && !v.leaving) this.bubble('ins' + v.id, v.x, 2.15, v.z, v.working ? '📋 ✍️' : '📋', v.working ? 'call' : 'mini');
     for (const p of g.parties) for (const gu of p.guests) if (gu.friend) {
       const sit = gu.sitting && gu.seat;
@@ -561,6 +576,7 @@ export class World {
     this.syncWeather(g, dt);
     this.syncGrade(g);
     this.syncHeat(g);
+    this.syncFires(g, t);
     // interaction marker
     if (this.layoutMode && this.layoutSel) target = g.station(this.layoutSel);
     this.ring.material.color.set(this.layoutMode ? 0x8ecae6 : 0xffd166);
@@ -673,6 +689,30 @@ export class World {
         if (arr[o + 1] < 0) { arr[o + 1] += 9; if (st === 6) arr[o + 4] += 9; }
       }
       a.needsUpdate = true;
+    }
+  }
+
+  // ------------------------------------------------------------------ fires
+  syncFires(g, t) {
+    this.fireViews = this.fireViews || new Map();
+    for (const s of g.stations) {
+      let v = this.fireViews.get(s.id);
+      if (s.fire && !v) {
+        v = new THREE.Group();
+        const cols = [0xff4d1a, 0xff8c1a, 0xffd23f];
+        for (let i = 0; i < 7; i++) {
+          const f = new THREE.Mesh(new THREE.ConeGeometry(0.09 + (i % 3) * 0.03, 0.5, 6), new THREE.MeshBasicMaterial({ color: cols[i % 3], transparent: true, opacity: 0.85, depthWrite: false }));
+          f.position.set((Math.random() - 0.5) * 0.6, 0.25, (Math.random() - 0.5) * 0.5); f.userData.ph = Math.random() * 6;
+          v.add(f);
+        }
+        const light = new THREE.PointLight(0xff7a2a, 3, 4); light.position.y = 0.6; v.add(light);
+        v.position.set(s.x + 0.5, (TOP[s.type] ?? 0.95), s.z + 0.5);
+        this.scene.add(v); this.fireViews.set(s.id, v);
+      } else if (!s.fire && v) { this.scene.remove(v); v.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); this.fireViews.delete(s.id); continue; }
+      if (v) {
+        for (const f of v.children) if (f.isMesh) { const k = 0.75 + 0.35 * Math.sin(t * 13 + f.userData.ph); f.scale.set(1, k, 1); f.position.y = 0.22 * k; }
+        if (Math.random() < 0.3) this.puff(s.x + 0.5, (TOP[s.type] ?? 0.95) + 0.6, s.z + 0.5, 0x2b2b2b, 1);
+      }
     }
   }
 
@@ -842,6 +882,18 @@ function matTexture() {
 }
 
 function roundRect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+
+function makeExtinguisher() {
+  const g = new THREE.Group();
+  const red = new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.4 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 14), red); body.position.y = 0.25; g.add(body);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), red); top.position.y = 0.5; g.add(top);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.14), new THREE.MeshStandardMaterial({ color: 0x222222 })); head.position.set(0, 0.6, 0.02); g.add(head);
+  const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.3, 6), new THREE.MeshStandardMaterial({ color: 0x111111 })); hose.position.set(0, 0.5, 0.12); hose.rotation.x = 0.5; g.add(hose);
+  const label = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.092, 0.14, 14, 1, true), new THREE.MeshStandardMaterial({ color: 0xffffff })); label.position.y = 0.28; g.add(label);
+  g.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  return g;
+}
 
 function hashName(n) { let h = 7; for (const ch of n.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 100000; }
 

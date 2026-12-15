@@ -140,6 +140,15 @@ canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radi
 #toasts { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
 .toast { background: var(--ink); color: var(--cream); padding: 8px 16px; border-radius: 12px; font-weight: 700; box-shadow: var(--shadow); animation: toastIn .25s ease-out; }
 .toast.goal { background: var(--mustard); color: var(--ink); }
+.toast.story { background: #fff4f6; color: var(--ink); border: 2px solid #f2a7b8; max-width: min(560px, 90vw); text-align: center; }
+.toast.warn { background: #c0392b; color: #fff; }
+.dch { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: start; }
+.dch p { margin: 6px 0; font-size: 15px; }
+.dname { font-family: Shrikhand, Georgia, serif; color: var(--wine); font-size: 26px; }
+.scorehow { background: #f1e4c8; border-radius: 12px; padding: 10px 14px; font-size: 14px; line-height: 1.6; }
+.bigscore { text-align: center; font-family: Shrikhand, Georgia, serif; color: var(--wine); font-size: 72px; line-height: 1; margin: 6px 0 10px; }
+.bigscore small { display: block; font: 700 14px Rubik, sans-serif; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+@media (max-width: 640px) { .dch { grid-template-columns: 1fr; } }
 @keyframes toastIn { from { transform: translateY(-10px); opacity: 0; } }
 #speed { display: none; }
 
@@ -280,6 +289,7 @@ canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radi
       <p class="tag">Your own little restaurant. Seat the guests, take their orders, cook every dish, run the plates and wash up. Do it all yourself, then hire a crew, buy robots and automate your way to the <b>Golden Spoon</b>.</p>
       <div class="row">
         <button class="btn go" id="playbtn">Play</button>
+        <button class="btn alt" id="dailybtn">🌍 Daily Challenge</button>
         <button class="btn alt" id="newbtn" style="display:none">New game</button>
       </div>
       <div class="keys"><span class="kbd">WASD</span>move &nbsp; <span class="kbd">E</span>/<span class="kbd">Space</span> use &nbsp; <span class="kbd">R</span>recipes &nbsp; <span class="kbd">Esc</span>menu<br>Or click/tap anything to walk there and use it.</div>
@@ -302,6 +312,7 @@ canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radi
   <div class="shopbar"><h2 style="margin:0">Shop</h2><span class="wallet" id="wallet"></span></div>
   <div class="tabs" id="tabs"></div><div class="items" id="shopitems"></div></div></div>
 <div class="modal" id="summary"><div class="card" id="sumcard"></div></div>
+<div class="modal" id="daily"><div class="card" id="dailycard" style="max-width:640px"></div></div>
 <div class="modal" id="paper"><div class="card paper" id="papercard"></div></div>
 <div class="modal" id="pause"><div class="card" style="max-width:420px;text-align:center">
   <h2>Paused</h2><p class="sub">Your game saves at the end of every day.</p><div id="stats" style="text-align:left;margin-bottom:14px"></div>
