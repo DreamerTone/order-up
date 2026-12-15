@@ -11,6 +11,8 @@ Things you won't find in other cooking games:
 - **Footprint heatmap.** The game records every step you take during service. Next morning your trail glows on the floor, and you can **rearrange the kitchen** (swap stations within a counter row) to cut the long trips. Staff path around the new layout automatically.
 - **Your friends as regulars.** Invite Minecraft usernames in the shop (👥 Regulars). They drop by wearing their real skins with a nameplate, settle on a "usual" order, wait longer for you, tip extra, and sign their reviews.
 - **Weather and The Daily Dish.** Every morning's newspaper reports yesterday's headline and today's forecast. Rain sells soup and pasta, heatwaves sell salads and sodas, cold snaps sell hearty food, and street festivals bring crowds who want burgers and pizza. Rain, snow, bunting and confetti show up in the street.
+- **Recipe Lab.** Invent your own dishes from anything your kitchen can make (a fish burger, cheesy fries, a double patty...), name them, pick an icon and set the price. The chef's taste test rates the combination; good pairings sell and get glowing reviews that mention your dish by name, clashes and greedy prices don't. Your cooks learn new recipes automatically.
+- **Health inspector.** From day 3 an inspector may turn up unannounced and walk your kitchen with a clipboard. Burnt food, piles of dirty plates, raw meat left out and messy tables all get written down. The grade (A, B or C) is posted by the front door, moves your reputation, and makes the next morning's paper.
 - **Postcards.** Save a framed snapshot of your restaurant, with the day's stats, from the end-of-day summary.
 
 ## Play

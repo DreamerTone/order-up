@@ -374,6 +374,7 @@ export class World {
     if (a.kind === 'player') char = buildCharacter(this.playerSkin || paintSkin(4242, 'chef', '#d6452f', { skin: '#e8b894', hair: '#4a2f1d' }), { toque: true });
     else if (a.robot) { char = this.model('robot'); char.scale.setScalar(1.05); }
     else if (a.kind === 'worker') char = buildCharacter(paintSkin(a.seed || 7, a.role === 'cook' ? 'chef' : a.role, C.STAFF[a.role]?.color), { toque: a.role === 'cook', slim: (a.seed || 0) % 2 === 0 });
+    else if (a.visitor) char = buildCharacter(paintSkin(a.seed, 'inspector'));
     else if (a.friend) char = buildCharacter(this.friendSkins.get(a.friend.toLowerCase()) || paintSkin(hashName(a.friend), 'guest'));
     else char = buildCharacter(paintSkin(a.seed, a.critic ? 'critic' : 'guest'), { slim: a.seed % 3 === 0 });
     if (a.robot) char.rotation.y = -Math.PI / 2; // model faces +X
@@ -390,7 +391,7 @@ export class World {
   }
 
   syncActors(g, t, dt) {
-    const all = [g.player, ...g.workers];
+    const all = [g.player, ...g.workers, ...(g.visitors || [])];
     for (const p of g.parties) all.push(...p.guests);
     const live = new Set();
     for (const a of all) {
@@ -408,7 +409,7 @@ export class World {
       if (!a.robot) animateCharacter(v.char, t + (a.x * 0.37), { moving: a.moving, carrying, working: a.working, sitting: a.sitting });
       if (a.sitting) { v.char.position.y = -0.18; v.char.position.z = -0.12; } else { v.char.position.y = 0; v.char.position.z = 0; }
       if (a.robot) v.char.position.y = a.moving ? Math.abs(Math.sin(t * 12)) * 0.03 : 0;
-      if (a.kind === 'guest') { // fade in/out at the street edge instead of popping
+      if (a.kind === 'guest' || a.kind === 'visitor') { // fade in/out at the street edge instead of popping
         v.age = (v.age || 0) + dt;
         const out = a.leaving ? THREE.MathUtils.clamp((a.z - (C.D + 0.9)) / 1.3, 0, 1) : 0;
         const k = Math.min(1, v.age / 0.5) * (1 - out);
@@ -479,11 +480,12 @@ export class World {
       else if (p.state === 'browsing') this.bubble(p.id, at.x, y, at.z, '📖', 'mini dim');
       else if (p.state === 'ready') this.bubble(p.id, at.x, y, at.z, `${crit}✋ Order!` + bar(f, patCol(f)), 'call');
       else if (p.state === 'food') {
-        const items = p.order.map(o => `<span class="${o.done ? 'done' : ''}">${DISH_ICON[o.dish] || '🍽'}</span>`).join('');
+        const items = p.order.map(o => `<span class="${o.done ? 'done' : ''}">${g.dishes[o.dish]?.icon || DISH_ICON[o.dish] || '🍽'}</span>`).join('');
         this.bubble(p.id, at.x, y, at.z, `<div class="ticket">${crit}${items}</div>` + bar(f, patCol(f)), 'order');
       } else if (p.state === 'eating') this.bubble(p.id, at.x, y, at.z, '😋', 'mini dim');
     }
     for (const t of g.tables) if (t.owned && !t.party && t.cash) this.bubble('cash' + t.id, t.cx, 1.6, t.cz, `💵 $${t.cash.toFixed(0)}`, 'mini ok');
+    for (const v of g.visitors || []) if (g.inspection?.actor === v && !v.leaving) this.bubble('ins' + v.id, v.x, 2.15, v.z, v.working ? '📋 ✍️' : '📋', v.working ? 'call' : 'mini');
     for (const p of g.parties) for (const gu of p.guests) if (gu.friend) {
       const sit = gu.sitting && gu.seat;
       this.bubble('nm' + gu.id, sit ? gu.seat.x + 0.5 : gu.x, sit ? 1.75 : 2.08, sit ? gu.seat.z + 0.5 : gu.z, gu.friend, 'name');
@@ -557,6 +559,7 @@ export class World {
     this.steam(g, dt);
     this.updateFx(dt);
     this.syncWeather(g, dt);
+    this.syncGrade(g);
     this.syncHeat(g);
     // interaction marker
     if (this.layoutMode && this.layoutSel) target = g.station(this.layoutSel);
@@ -658,6 +661,33 @@ export class World {
       }
       a.needsUpdate = true;
     }
+  }
+
+  // ------------------------------------------------------------------ inspection grade card, posted by the door
+  syncGrade(g) {
+    const L = g.grade?.letter || '';
+    if (L === this.gradeKey) return;
+    this.gradeKey = L;
+    if (this.gradeSign) { this.scene.remove(this.gradeSign); this.gradeSign.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose?.(); }); this.gradeSign = null; }
+    if (!L) return;
+    const c = document.createElement('canvas'); c.width = 192; c.height = 240;
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, 192, 240);
+    x.fillStyle = '#1d3557'; x.fillRect(0, 0, 192, 52);
+    x.fillStyle = '#fff'; x.font = 'bold 24px Rubik, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('HEALTH GRADE', 96, 27);
+    x.fillStyle = L === 'A' ? '#2f8f5b' : L === 'B' ? '#d9a21b' : '#c0392b';
+    x.font = 'bold 150px Rubik, sans-serif'; x.fillText(L, 96, 150);
+    x.strokeStyle = '#1d3557'; x.lineWidth = 8; x.strokeRect(4, 4, 184, 232);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const grp = new THREE.Group();
+    const card = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.7), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    card.position.y = 1.25; grp.add(card);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.0, 0.07), new THREE.MeshStandardMaterial({ color: 0x3b3b3b }));
+    post.position.y = 0.45; grp.add(post);
+    grp.position.set(C.DOOR.x - 1.5, 0, C.D + 0.6);
+    grp.rotation.x = -0.3; grp.scale.setScalar(1.6);
+    this.scene.add(grp);
+    this.gradeSign = grp;
   }
 
   // ------------------------------------------------------------------ postcard

@@ -33,7 +33,12 @@ export class Game {
     this.rep = s.rep ?? 3.0;
     this.owned = new Set(s.owned || []);
     this.counts = Object.assign({ plates: 0, training: 0 }, s.counts || {});
-    this.menu = s.menu || C.DISH_ORDER.filter(d => C.DISHES[d].start);
+    this.custom = (s.custom || []).map(d => ({ ...d }));
+    this.refreshDishes();
+    this.menu = (s.menu || C.DISH_ORDER.filter(d => C.DISHES[d].start)).filter(d => this.dishes[d]);
+    this.grade = s.grade || null;   // last health inspection { letter, day, issues }
+    this.inspection = null;
+    this.visitors = [];
     this.goalIndex = s.goalIndex ?? 0;
     this.stats = Object.assign({ served: 0, bestDay: 0, handsOffBest: 0, days: 0, totalEarned: 0 }, s.stats || {});
     this.staffList = (s.staff || []).map(x => ({ ...x }));
@@ -51,7 +56,7 @@ export class Game {
     return {
       v: 1, money: round2(this.money), day: this.day, rep: this.rep, owned: [...this.owned], counts: this.counts, menu: this.menu,
       goalIndex: this.goalIndex, stats: this.stats, staff: this.staffList.map(({ id, role, name, seed }) => ({ id, role, name, seed })), won: this.won,
-      layout: this.layout, friends: this.friends, worldSeed: this.worldSeed,
+      layout: this.layout, friends: this.friends, worldSeed: this.worldSeed, custom: this.custom, grade: this.grade,
       lastSummary: this.lastDay?.summary ? { ...this.lastDay.summary, dishes: undefined } : null,
     };
   }
@@ -155,6 +160,10 @@ export class Game {
     this.friendVisits = this.friends.filter(() => this.rand() < C.FRIEND_VISIT_CHANCE)
       .map(f => ({ friend: f, at: 15 + this.rand() * (C.SERVICE_SECONDS - 90) }));
     this.lastDay = null;
+    this.visitors = [];
+    this.inspection = !this.inspectorOff && this.day >= C.INSPECTOR.fromDay && (this.forceInspection || this.rand() < C.INSPECTOR.chance)
+      ? { at: this.forceInspection?.at ?? 40 + this.rand() * 170, state: 'pending', samples: [], stop: 0, wait: 0 } : null;
+    this.today.inspected = null;
     this.emit({ type: 'sfx', name: 'open' });
     this.emit({ type: 'toast', text: `Day ${this.day} - doors open!` });
   }
@@ -169,7 +178,7 @@ export class Game {
     const net = td.revenue + td.tips - td.ingredients - wages - rent;
     const avg = td.ratings.length ? td.ratings.reduce((a, b) => a + b, 0) / td.ratings.length : 0;
     this.summary = { day: this.day, revenue: td.revenue, tips: td.tips, ingredients: td.ingredients, wages, rent, net, served: td.served,
-      walkouts: td.walkouts, turnedAway: td.turnedAway, avg, rep: this.rep, reviews: td.reviews.slice(-4), dishes: td.dishes,
+      walkouts: td.walkouts, turnedAway: td.turnedAway, avg, rep: this.rep, reviews: td.reviews.slice(-4), dishes: td.dishes, inspected: td.inspected,
       weekday: this.dayName(), inRed: this.money < 0, walked: td.walked, friends: td.friends, weather: td.weather };
     this.lastDay = { heat: td.heat, walked: td.walked, summary: this.summary };
     this.stats.walked = (this.stats.walked || 0) + td.walked;
@@ -204,10 +213,10 @@ export class Game {
     if (price == null) return 'Not available.';
     if (this.money < price) return `You need $${price - Math.floor(this.money)} more.`;
     if (kind === 'dish') {
-      const d = C.DISHES[id];
+      const d = this.dishes[id];
       if (d.needs && !this.station(d.needs + '1').owned) return `Buy the ${d.needs === 'oven' ? 'Pizza Oven' : 'Stove'} first.`;
       this.menu.push(id);
-      this.menu.sort((a, b) => C.DISH_ORDER.indexOf(a) - C.DISH_ORDER.indexOf(b));
+      this.sortMenu();
     } else if (kind === 'staff') {
       const n = this.staffList.filter(s => s.role === id).length;
       if (n >= C.MAX_STAFF[id]) return 'That role is full.';
@@ -225,6 +234,151 @@ export class Game {
     this.checkGoals();
     this.emit({ type: 'sfx', name: 'buy' });
     return null;
+  }
+
+  // ------------------------------------------------------------------ Recipe Lab
+  refreshDishes() {
+    this.dishes = { ...C.DISHES };
+    for (const c of this.custom) {
+      const t = C.tasteOf(c.parts);
+      this.dishes[c.id] = { id: c.id, name: c.name, icon: c.icon, price: c.price, parts: [...c.parts], custom: true, appeal: t.appeal, fair: t.fair };
+    }
+    this.dishOrder = [...C.DISH_ORDER, ...this.custom.map(c => c.id)];
+  }
+  sortMenu() { this.menu.sort((a, b) => this.dishOrder.indexOf(a) - this.dishOrder.indexOf(b)); }
+  /** How strongly guests are drawn to a dish (custom dishes: appeal and price; built-ins: 1). */
+  customPull(id) {
+    const d = this.dishes[id];
+    if (!d?.custom) return 1;
+    const value = Math.max(0.15, Math.min(1.6, Math.pow(d.fair / d.price, 1.6)));
+    return Math.pow(d.appeal / 3, 1.6) * value;
+  }
+  /** Components a new dish can use: everything the kitchen can make (not pizza). */
+  labComponents() {
+    return Object.keys(C.COMPONENT_ICON).filter(id => {
+      const src = C.COMPONENT_SOURCE[id];
+      return !src.cook || this.stations.some(s => s.type === src.cook && s.owned);
+    });
+  }
+  labCheck(parts) {
+    if (!parts.length) return 'Add at least one thing to the plate.';
+    if (parts.length > C.LAB.maxParts) return `At most ${C.LAB.maxParts} things on one plate.`;
+    const ok = this.labComponents();
+    const missing = parts.find(p => !ok.includes(p));
+    if (missing) return `Your kitchen can’t make ${C.ITEMS[missing]?.name || missing} yet.`;
+    const same = Object.entries(this.dishes).find(([, d]) => !d.drink && sameParts(d.parts, parts));
+    if (same) return `That’s already a dish: ${same[1].name}.`;
+    return null;
+  }
+  createDish({ name, icon, parts, price }) {
+    if (this.phase !== 'prep') return 'The test kitchen is only open before service.';
+    if (this.custom.length >= C.LAB.max) return `You can have ${C.LAB.max} inventions at once. Retire one first.`;
+    name = String(name || '').trim().replace(/\s+/g, ' ');
+    if (!name) return 'Give it a name.';
+    if (name.length > C.LAB.nameMax) return `Keep the name under ${C.LAB.nameMax} letters.`;
+    if (Object.values(this.dishes).some(d => d.name.toLowerCase() === name.toLowerCase())) return 'There’s already a dish with that name.';
+    const err = this.labCheck(parts);
+    if (err) return err;
+    price = Math.round(+price);
+    if (!(price >= 2 && price <= 99)) return 'Price must be between $2 and $99.';
+    if (this.money < C.LAB.fee) return `Developing a recipe costs $${C.LAB.fee}.`;
+    this.money -= C.LAB.fee;
+    this.stats.invented = (this.stats.invented || 0) + 1;
+    const id = 'my' + this.stats.invented;
+    this.custom.push({ id, name, icon: C.LAB_ICONS.includes(icon) ? icon : C.LAB_ICONS[0], parts: [...parts], price, sold: 0 });
+    this.refreshDishes();
+    this.menu.push(id);
+    this.sortMenu();
+    this.emit({ type: 'sfx', name: 'goal' });
+    return null;
+  }
+  setDishPrice(id, price) {
+    const c = this.custom.find(x => x.id === id);
+    if (!c) return 'Only your own dishes can be re-priced.';
+    c.price = Math.max(2, Math.min(99, Math.round(price)));
+    this.refreshDishes();
+    return null;
+  }
+  retireDish(id) {
+    if (this.phase !== 'prep') return 'Change the menu before opening.';
+    this.custom = this.custom.filter(c => c.id !== id);
+    this.menu = this.menu.filter(d => d !== id);
+    for (const f of this.friends) if (f.fav === id) f.fav = null;
+    this.refreshDishes();
+    return null;
+  }
+
+  // ------------------------------------------------------------------ health inspector
+  startInspection() {
+    const ins = this.inspection;
+    const a = makeActor('inspector' + this.day, 'visitor', C.DOOR.x + 0.5, C.D + 2.2);
+    a.seed = 777 + this.day; a.speed = 2.4; a.visitor = 'inspector';
+    this.visitors.push(a);
+    const kinds = ['rack', 'sink', 'grill', 'fryer', 'stove', 'board', 'counter'];
+    ins.route = kinds.map(k => this.stations.find(s => s.owned && s.type === k)).filter(Boolean).slice(0, C.INSPECTOR.stops);
+    ins.state = 'walking'; ins.actor = a; ins.stop = 0;
+    this.walkTo(a, this.standSpot(ins.route[0]), true);
+    this.emit({ type: 'toast', text: '📋 The health inspector just walked in!' });
+    this.emit({ type: 'sfx', name: 'door' });
+  }
+  standSpot(st) {
+    const c = this.accessCells(st)[0] || { x: st.x, z: st.z + 1 };
+    return { x: c.x + 0.5, z: c.z + 0.5 };
+  }
+  /** What an inspector would write down right now. */
+  kitchenIssues() {
+    const issues = [];
+    const burnt = this.stations.reduce((n, s) => n + s.slots.filter(sl => sl.item.id === 'burnt').length, 0);
+    if (burnt) issues.push({ id: 'burnt', pen: Math.min(36, 14 * burnt), text: 'Burnt food left on the stations' });
+    const dirty = this.stations.reduce((n, s) => n + (s.dirty || 0), 0) + this.tables.reduce((n, t) => n + (t.party ? 0 : t.dirty), 0);
+    if (dirty > 5) issues.push({ id: 'dirty', pen: Math.min(30, 4 * (dirty - 5) + 10), text: 'Dirty plates piling up' });
+    if (this.rack.clean <= 0) issues.push({ id: 'plates', pen: 10, text: 'No clean plates' });
+    const messy = this.tables.filter(t => t.owned && !t.party && (t.dirty || t.cash)).length;
+    if (messy >= 3) issues.push({ id: 'tables', pen: 12, text: 'Uncleared tables in the dining room' });
+    const raw = this.stations.filter(s => s.type === 'counter' || s.type === 'pass').reduce((n, s) => n + s.slots.filter(sl => /_raw$/.test(sl.item.id)).length, 0);
+    if (raw >= 2) issues.push({ id: 'raw', pen: 10, text: 'Raw meat or fish left out on the counters' });
+    return issues;
+  }
+  updateInspection(dt) {
+    const ins = this.inspection;
+    if (!ins || ins.state === 'pending' || ins.state === 'done') return;
+    const a = ins.actor;
+    this.updateActor(a, dt);
+    if (ins.state === 'walking' && !a.path) { ins.state = 'checking'; ins.wait = C.INSPECTOR.perStop; ins.tick = 0; a.working = true; }
+    else if (ins.state === 'checking') {
+      ins.wait -= dt; ins.tick -= dt;
+      const st = ins.route[ins.stop];
+      if (st) a.face = Math.atan2(st.x + 0.5 - a.x, st.z + 0.5 - a.z);
+      if (ins.tick <= 0) { ins.samples.push(this.kitchenIssues()); ins.tick = 1; }
+      if (ins.wait <= 0) {
+        a.working = false;
+        ins.stop++;
+        if (ins.stop < ins.route.length) { ins.state = 'walking'; this.walkTo(a, this.standSpot(ins.route[ins.stop]), true); }
+        else this.finishInspection();
+      }
+    } else if (ins.state === 'leaving' && !a.path) {
+      ins.state = 'done';
+      this.visitors = this.visitors.filter(v => v !== a);
+    }
+  }
+  finishInspection() {
+    const ins = this.inspection, a = ins.actor;
+    const n = Math.max(1, ins.samples.length);
+    const pen = ins.samples.reduce((t, list) => t + list.reduce((x, i) => x + i.pen, 0), 0) / n;
+    const seen = {};
+    for (const list of ins.samples) for (const i of list) seen[i.id] = seen[i.id] || { text: i.text, n: 0 }, seen[i.id].n++;
+    const issues = Object.values(seen).filter(v => v.n / n >= 0.3).map(v => v.text);
+    const score = Math.max(0, Math.round(100 - pen));
+    const letter = score >= 85 ? 'A' : score >= 65 ? 'B' : 'C';
+    this.grade = { letter, day: this.day, score, issues };
+    this.rep = Math.max(1, Math.min(5, this.rep + C.GRADE_EFFECT[letter]));
+    if (this.today) this.today.inspected = this.grade;
+    this.emit({ type: 'float', x: a.x, z: a.z, text: `Grade ${letter}`, color: letter === 'A' ? '#06d6a0' : letter === 'B' ? '#ffd166' : '#ef476f' });
+    this.emit({ type: 'toast', text: letter === 'A' ? '📋 Inspection passed with an <b>A</b>! Guests trust you more.' : letter === 'B' ? `📋 Inspection: <b>B</b>. ${issues[0] || ''}` : `📋 Inspection: <b>C</b>. ${issues.join(', ') || 'A messy kitchen.'}` });
+    this.emit({ type: 'sfx', name: letter === 'C' ? 'angry' : 'goal' });
+    a.working = false; a.leaving = true;
+    ins.state = 'leaving';
+    this.walkTo(a, { x: C.DOOR.x + 0.5, z: C.D + 2.4 }, true);
   }
 
   /** Swap two stations in the same row (prep only). Returns null or a reason. */
@@ -259,7 +413,7 @@ export class Game {
   }
 
   priceOf(kind, id) {
-    if (kind === 'dish') return this.menu.includes(id) ? null : C.DISHES[id]?.cost ?? null;
+    if (kind === 'dish') return this.menu.includes(id) ? null : this.dishes[id]?.cost ?? null;
     if (kind === 'station') { const s = C.STATIONS.find(x => x.id === id); return s && !this.station(id).owned ? s.price : null; }
     if (kind === 'table') { const t = C.TABLES.find(x => x.id === id); return t && !this.tables.find(x => x.id === id).owned ? t.price : null; }
     if (kind === 'decor') { const d = C.DECOR.find(x => x.id === id); return d && !this.has(id) ? d.price : null; }
@@ -286,12 +440,15 @@ export class Game {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) { this.spawnParty(); this.spawnTimer = this.spawnInterval() * (0.6 + this.rand() * 0.8); }
         for (const v of this.friendVisits) if (!v.done && this.clock >= v.at) { v.done = true; this.spawnParty({ friend: v.friend }); }
+        if (this.inspection?.state === 'pending' && this.clock >= this.inspection.at) this.startInspection();
         if (this.clock >= C.SERVICE_SECONDS) {
           this.phase = 'closing';
           this.emit({ type: 'toast', text: 'Closing time - finish the last tables.' });
           for (const p of this.parties) if (p.state === 'arriving' || p.state === 'waiting') this.partyLeaves(p, null);
         }
-      } else if (!this.parties.length || this.clock > C.SERVICE_SECONDS + 150) {
+      } else if ((!this.parties.length && !this.visitors.length) || this.clock > C.SERVICE_SECONDS + 150) {
+        if (this.inspection && this.inspection.state !== 'done' && this.inspection.state !== 'pending') this.finishInspection();
+        this.visitors = [];
         for (const p of [...this.parties]) this.removeParty(p);
         this.endDay();
       }
@@ -309,6 +466,7 @@ export class Game {
     this.updatePlayerWork(dt);
     for (const w of this.workers) { this.runWorker(w, dt); this.updateActor(w, dt); }
     for (const p of this.parties) for (const gst of p.guests) this.updateActor(gst, dt);
+    this.updateInspection(dt);
   }
 
   get weatherId() { return this.weatherOverride || C.weatherFor(this.worldSeed, this.day); } // override: tests/screenshots
@@ -406,21 +564,21 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ items & plates
-  validComponent(id) { return this.menu.some(d => C.DISHES[d].parts.includes(id)); }
+  validComponent(id) { return this.menu.some(d => this.dishes[d].parts.includes(id)); }
   canAddToPlate(parts, id) {
     if (!this.validComponent(id)) return false;
     const next = [...parts, id];
-    return this.menu.some(d => !C.DISHES[d].drink && multisetSub(next, C.DISHES[d].parts));
+    return this.menu.some(d => !this.dishes[d].drink && multisetSub(next, this.dishes[d].parts));
   }
   dishOf(item) {
     if (!item) return null;
     if (item.id === 'drink') return 'drink';
     if (item.id !== 'plate') return null;
-    return this.menu.find(d => !C.DISHES[d].drink && sameParts(item.parts, C.DISHES[d].parts)) || null;
+    return this.menu.find(d => !this.dishes[d].drink && sameParts(item.parts, this.dishes[d].parts)) || null;
   }
   itemName(item) {
     if (!item) return '';
-    if (item.id === 'plate') { const d = this.dishOf(item); return d ? C.DISHES[d].name : item.parts.length ? 'Plate: ' + item.parts.map(p => C.ITEMS[p].name).join(' + ') : 'Clean plate'; }
+    if (item.id === 'plate') { const d = this.dishOf(item); return d ? this.dishes[d].name : item.parts.length ? 'Plate: ' + item.parts.map(p => C.ITEMS[p].name).join(' + ') : 'Clean plate'; }
     if (item.id === 'dirty') return `${item.n} dirty plate${item.n > 1 ? 's' : ''}`;
     if (item.id === 'party') return `Party of ${item.party.size}`;
     if (item.id === 'pizza_raw') return 'Pizza (unbaked)';
@@ -568,7 +726,7 @@ export class Game {
 
   ingredientAvailable(ing) {
     return this.menu.some(d => {
-      const parts = C.DISHES[d].parts;
+      const parts = this.dishes[d].parts;
       if (d === 'pizza' && C.PIZZA_PARTS.includes(ing)) return true;
       return parts.some(p => C.COMPONENT_SOURCE[p]?.ing === ing);
     });
@@ -676,12 +834,12 @@ export class Game {
   }
 
   placeOrder(p) {
-    const dishes = this.menu.filter(d => !C.DISHES[d].drink);
+    const dishes = this.menu.filter(d => !this.dishes[d].drink);
     p.order = [];
     for (let i = 0; i < p.size; i++) {
       // newer, pricier dishes are a bit more popular
       const likes = this.weather.likes;
-      const weights = dishes.map((d, k) => (1 + k * 0.35) * (likes[d] ?? 1));
+      const weights = dishes.map((d, k) => (1 + k * 0.35) * (likes[d] ?? 1) * this.customPull(d));
       let dish = pickWeighted(this.rand, dishes, weights);
       if (i === 0 && p.friend) { // regulars have a usual
         const f = p.friend;
@@ -729,7 +887,7 @@ export class Game {
     if (p && p.state === 'food' && h) {
       const dish = this.dishOf(h);
       const o = p.order.find(x => !x.done && x.dish === dish);
-      if (!o) return dish ? `They didn't order ${C.DISHES[dish].name}.` : 'That isn\'t a finished dish.';
+      if (!o) return dish ? `They didn't order ${this.dishes[dish].name}.` : 'That isn\'t a finished dish.';
       o.done = true;
       actor.hold = null;
       if (dish !== 'drink') t.served.push({ seat: o.seat, item: h });
@@ -773,7 +931,7 @@ export class Game {
 
   partyPays(p) {
     const t = p.table;
-    const subtotal = p.order.reduce((a, o) => a + C.DISHES[o.dish].price, 0);
+    const subtotal = p.order.reduce((a, o) => a + this.dishes[o.dish].price, 0);
     this.scoreParty(p);
     const stars = p.stars;
     const tip = subtotal * Math.max(0, (stars - 2) * 0.06) * (p.critic ? 2 : 1);
@@ -797,7 +955,10 @@ export class Game {
 
   scoreParty(p) {
     const s = p.scores.length ? p.scores.reduce((a, b) => a + Math.pow(b, 0.7), 0) / p.scores.length : 0.5;
-    p.stars = Math.max(1, Math.min(5, Math.round((1.4 + 3.6 * s + this.appeal()) * 2) / 2));
+    let extra = 0;
+    for (const o of p.order || []) { const d = this.dishes[o.dish]; if (d?.custom) extra += (d.appeal - 3) * 0.3 - Math.max(0, d.price / d.fair - 1.25) * 1.2; }
+    if (p.order?.length) extra /= Math.max(1, p.size);
+    p.stars = Math.max(1, Math.min(5, Math.round((1.4 + 3.6 * s + this.appeal() + extra) * 2) / 2));
   }
 
   partyLeaves(p, stars) {
@@ -812,7 +973,18 @@ export class Game {
         this.today.ratings.push(stars);
         const n = Math.max(1, Math.min(5, Math.round(stars)));
         const pool = p.friend ? C.FRIEND_REVIEWS[n] : noTable ? C.REVIEWS_NO_TABLE : C.REVIEWS[n];
-        const review = { stars, text: pool[Math.floor(this.rand() * pool.length)], critic: p.critic, by: p.friend?.name };
+        let text = pool[Math.floor(this.rand() * pool.length)];
+        const mine = stars > 1 && !noTable && (p.order || []).map(o => this.dishes[o.dish]).find(d => d?.custom);
+        if (mine) {
+          const rec = this.custom.find(c => c.id === mine.id);
+          if (rec) { rec.sold = (rec.sold || 0) + 1; rec.rateSum = (rec.rateSum || 0) + stars; rec.rateN = (rec.rateN || 0) + 1; }
+          if (this.rand() < 0.55) {
+            const kind = mine.price / mine.fair > 1.35 ? 'pricey' : mine.appeal >= 3.8 ? 'good' : mine.appeal < 2.6 ? 'bad' : 'ok';
+            const opts = C.CUSTOM_REVIEWS[kind];
+            text = opts[Math.floor(this.rand() * opts.length)].replace('{n}', mine.name);
+          }
+        }
+        const review = { stars, text, critic: p.critic, by: p.friend?.name };
         this.today.reviews.push(review);
         if (p.friend) this.today.friends.push(review);
       }
@@ -1200,7 +1372,7 @@ export class Game {
 
   /** Cook one dish: gather and process every component (starting the slow ones first), then plate it. */
   *cookDish(w, dish) {
-    const parts = [...C.DISHES[dish].parts];
+    const parts = [...this.dishes[dish].parts];
     const order = { pizza: 0, steak_cooked: 1, fish_fried: 2, patty_cooked: 3, pasta_cooked: 4, soup: 5, fries: 6 };
     parts.sort((a, b) => (order[a] ?? 9) - (order[b] ?? 9));
     const comps = parts.map(id => ({ id, state: 'todo', at: null, slot: null }));

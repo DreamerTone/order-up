@@ -30,6 +30,7 @@ function richGame(extra = {}) {
   const all = ['board2', 'stove1', 'grill2', 'fryer2', 'oven1', 'pass4', 't4', 't5'].concat(extra.fewTables ? [] : ['t6', 't7', 't8']);
   const g = new Game({ v: 1, money: 5000, day: 5, rep: 4, owned: all.concat(extra.owned || []), menu: extra.menu || [...C.DISH_ORDER], staff: extra.staff || [], counts: { plates: 4 } }, { seed: extra.seed ?? 3 });
   g.weatherOverride = 'sunny'; // scenario tests measure staff, not the forecast
+  g.inspectorOff = true;
   return g;
 }
 
@@ -251,7 +252,7 @@ async function all() {
   {
     const staff = [['host', 1], ['waiter', 2], ['washer', 3], ['cook', 4], ['cook', 5]].map(([role, seed]) => ({ id: 'x' + seed, role, name: role, seed }));
     const g = new Game({ v: 1, money: 500, day: 4, rep: 3.5, owned: ['grill2', 'fryer2', 'board2', 't4', 't5'], menu: ['burger', 'fries', 'drink', 'cheeseburger', 'salad', 'combo'], staff, counts: { plates: 2 } }, { seed: 11 });
-    g.weatherOverride = 'sunny';
+    g.weatherOverride = 'sunny'; g.inspectorOff = true;
     g.startDay();
     let guard = 0, errs = 0;
     const oe = console.error; console.error = (...a) => { errs++; oe(...a); };
@@ -401,6 +402,80 @@ async function all() {
     check('heat recorded along the path', cells >= 8, cells);
     g.clock = C.SERVICE_SECONDS; sim(g, 1);
     check('the last day keeps its footprints for prep', g.phase === 'summary' && g.lastDay.heat && g.summary.walked > 4);
+  }
+
+  section('recipe lab');
+  {
+    const T = C.tasteOf;
+    check('taste is deterministic', JSON.stringify(T(['bun', 'fish_fried', 'lettuce_chopped'])) === JSON.stringify(T(['bun', 'fish_fried', 'lettuce_chopped'])));
+    check('classics beat clashes', T(['pasta_cooked', 'cheese', 'tomato_chopped']).appeal >= 4 && T(['bun', 'pasta_cooked', 'fries']).appeal <= 2.6,
+      `${T(['pasta_cooked', 'cheese', 'tomato_chopped']).appeal} / ${T(['bun', 'pasta_cooked', 'fries']).appeal}`);
+    check('order of parts does not matter', T(['cheese', 'fries']).appeal === T(['fries', 'cheese']).appeal);
+    check('steak is worth more than fries', T(['steak_cooked', 'lettuce_chopped']).fair > T(['fries', 'lettuce_chopped']).fair);
+
+    const g = richGame({ staff: [{ id: 'c1', role: 'cook', name: 'c', seed: 1 }] });
+    g.money = 1000;
+    const make = (o) => g.createDish({ name: 'Fish Burger', icon: '🍤', parts: ['bun', 'fish_fried', 'lettuce_chopped'], price: 15, ...o });
+    check('no copying an existing dish', typeof make({ parts: ['bun', 'patty_cooked'] }) === 'string');
+    check('needs a name', typeof make({ name: '  ' }) === 'string');
+    check('no pizza in the lab', typeof make({ parts: ['pizza', 'cheese'] }) === 'string');
+    check('silly prices rejected', typeof make({ price: 500 }) === 'string');
+    const before = g.money;
+    check('invent a fish burger', make() === null, make.err);
+    check('it costs the lab fee', Math.abs(before - g.money - C.LAB.fee) < 0.01);
+    const id = g.custom[0].id;
+    check('it is on the menu', g.menu.includes(id) && g.dishes[id].name === 'Fish Burger');
+    check('names are unique', typeof make({ parts: ['bun', 'fish_fried'] }) === 'string');
+    check('plates of it are recognised', g.dishOf({ id: 'plate', parts: ['lettuce_chopped', 'fish_fried', 'bun'] }) === id);
+    check('partial plates are allowed while building it', g.canAddToPlate(['bun', 'fish_fried'], 'lettuce_chopped'));
+    const g0 = new Game({ v: 1 });
+    check('no stove, no soup creations', g0.labCheck(['soup', 'bun']) !== null);
+
+    // a cook makes it and the guest pays the custom price
+    g.startDay(); g.spawnTimer = 1e9;
+    g.spawnParty(); sim(g, 6);
+    const p = g.parties[0]; p.size = 1; p.guests.length = 1;
+    const t = g.tables.find(x => x.seats >= 1);
+    p.led = null; g.seatParty(p, t); sim(g, 3);
+    p.order = [{ dish: id, done: false, claim: null, seat: 0 }]; g.setPartyState(p, 'food'); p.patience = p.maxPatience = 9999;
+    let guard = 0; while (!p.order[0].done && guard++ < 30 * 120) g.update(1 / 30);
+    check('a cook can make an invented dish', p.order[0].done);
+    guard = 0; while (p.state !== 'leaving' && guard++ < 30 * 60) g.update(1 / 30);
+    check('the guest pays the price you set', g.today.revenue >= 15 && g.today.dishes[id] === 1, g.today.revenue);
+    check('sales are tracked', g.custom[0].sold === 1);
+
+    const g2 = new Game(JSON.parse(JSON.stringify(g.save())));
+    check('inventions are saved', g2.dishes[id]?.name === 'Fish Burger' && g2.menu.includes(id));
+
+    // price and appeal steer demand
+    const pull = (price) => { const x = richGame({}); x.money = 999; x.createDish({ name: 'Test', icon: '⭐', parts: ['bun', 'fish_fried', 'lettuce_chopped'], price }); return x.customPull(x.custom[0].id); };
+    check('overpriced dishes get ordered less', pull(40) < pull(15) * 0.4, `${pull(40).toFixed(2)} vs ${pull(15).toFixed(2)}`);
+    const gx = richGame({}); gx.money = 999;
+    gx.createDish({ name: 'Good', icon: '⭐', parts: ['pasta_cooked', 'cheese', 'tomato_chopped'], price: C.tasteOf(['pasta_cooked', 'cheese', 'tomato_chopped']).fair });
+    gx.createDish({ name: 'Bad', icon: '⭐', parts: ['bun', 'pasta_cooked', 'fries'], price: C.tasteOf(['bun', 'pasta_cooked', 'fries']).fair });
+    check('tasty inventions get ordered more', gx.customPull(gx.custom[0].id) > gx.customPull(gx.custom[1].id) * 2);
+    check('retire a dish', gx.retireDish(gx.custom[1].id) === null && gx.custom.length === 1 && !gx.menu.includes('my2'));
+  }
+
+  section('health inspector');
+  {
+    const inspect = (mess) => {
+      const g = richGame({});
+      g.inspectorOff = false; g.forceInspection = { at: 1 }; g.spawnTimer = 1e9;
+      g.startDay(); g.spawnTimer = 1e9;
+      if (mess) { g.station('grill1').slots.push({ item: { id: 'burnt' }, t: 0 }, { item: { id: 'burnt' }, t: 0 }); g.sink.dirty = 12; }
+      let guard = 0; while ((!g.inspection || g.inspection.state !== 'done') && guard++ < 30 * 120) { g.update(1 / 30); g.spawnTimer = 1e9; }
+      return g;
+    };
+    const clean = inspect(false), dirty = inspect(true);
+    check('the inspector visits and leaves', clean.inspection.state === 'done' && !clean.visitors.length);
+    check('a clean kitchen gets an A', clean.grade?.letter === 'A', clean.grade && clean.grade.score);
+    check('burnt food and dirty plates get a C', dirty.grade?.letter === 'C', dirty.grade && dirty.grade.score);
+    check('the inspector writes down why', dirty.grade.issues.some(t => /Burnt/.test(t)) && dirty.grade.issues.some(t => /Dirty/.test(t)), dirty.grade.issues.join('; '));
+    check('grades move reputation', clean.rep > 4 && dirty.rep < 4);
+    check('grade is saved', new Game(JSON.parse(JSON.stringify(dirty.save()))).grade.letter === 'C');
+    const early = new Game({ v: 1, day: 1 }); early.forceInspection = { at: 1 }; early.startDay();
+    check('no inspections in the first days', !early.inspection);
   }
 
   section('skins');

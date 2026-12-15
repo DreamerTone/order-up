@@ -11,8 +11,10 @@ const COOK_VERB = { grill: 'Grill', fryer: 'Fry', stove: 'Boil' };
 
 export function partName(id) { return C.ITEMS[id]?.name || id; }
 
-export function recipeLine(dish) {
-  const d = C.DISHES[dish];
+export const ic = (g, d) => g.dishes[d]?.icon || DISH_ICON[d] || '🍽️';
+
+export function recipeLine(dish, g) {
+  const d = (g?.dishes || C.DISHES)[dish];
   if (d.drink) return 'Soda machine → pour (no plate needed)';
   if (dish === 'pizza') return 'Oven ← dough + sliced tomato + cheese, bake 11s → take with a plate';
   const step = p => {
@@ -86,9 +88,9 @@ export function hintFor(g, t) {
     }
     if (p?.state === 'ready') return h ? { why: true, text: 'Free your hands to take the order' } : { text: 'Take their order' };
     if (p?.state === 'food') {
-      if (!h) return { why: true, text: 'Waiting for: ' + p.order.filter(o => !o.done).map(o => C.DISHES[o.dish].name).join(', ') };
+      if (!h) return { why: true, text: 'Waiting for: ' + p.order.filter(o => !o.done).map(o => g.dishes[o.dish].name).join(', ') };
       const dish = g.dishOf(h);
-      return dish && p.order.some(o => !o.done && o.dish === dish) ? { text: `Serve ${C.DISHES[dish].name}` } : { why: true, text: dish ? `They didn't order ${C.DISHES[dish].name}` : 'Not a finished dish yet' };
+      return dish && p.order.some(o => !o.done && o.dish === dish) ? { text: `Serve ${g.dishes[dish].name}` } : { why: true, text: dish ? `They didn't order ${g.dishes[dish].name}` : 'Not a finished dish yet' };
     }
     if (!p && (t.cash || t.dirty)) return { text: t.cash ? `Collect $${t.cash.toFixed(2)}${t.dirty && !h ? ' + plates' : ''}` : h ? 'Free your hands for the plates' : 'Clear the dirty plates' };
     if (p) return { why: true, text: { browsing: 'Reading the menu…', seating: 'Sitting down…', eating: 'Enjoying their meal 😋' }[p.state] || 'Busy' };
@@ -165,7 +167,7 @@ export function updateTips(g) {
     else if (g.tables.some(t => !t.party && (t.cash || t.dirty))) tip = '<b>Clear the table:</b> collect the 💵, then carry the dirty plates to the sink and wash them.';
     else if (tableWith('food')) {
       const o = tableWith('food').order.find(x => !x.done);
-      tip = o ? `<b>Cook it:</b> ${DISH_ICON[o.dish]} ${C.DISHES[o.dish].name}: ${recipeLine(o.dish)}. Then bring it to the table.` : '';
+      tip = o ? `<b>Cook it:</b> ${ic(g, o.dish)} ${g.dishes[o.dish].name}: ${recipeLine(o.dish, g)}. Then bring it to the table.` : '';
       if (h?.id === 'plate' && !h.parts.length) tip = '<b>Fill the plate:</b> walk to cooked food (grill, counter…) and press <span class="kbd">E</span> to add it.';
     } else if (g.rack.clean <= 1 && g.sink.dirty) tip = '<b>Running out of plates!</b> Wash them at the sink.';
     else tip = '<b>Quiet moment?</b> Prep ahead: put a patty on the grill, chop lettuce, or pour a soda. Food left on counters keeps.';
@@ -175,7 +177,7 @@ export function updateTips(g) {
 }
 
 export function renderRecipes(g) {
-  const html = '<h3>Recipes</h3>' + g.menu.map(d => `<div class="r"><b>${DISH_ICON[d]} ${C.DISHES[d].name}</b> <span style="color:#2f7a43;font-weight:800">$${C.DISHES[d].price}</span><small>${recipeLine(d)}</small></div>`).join('')
+  const html = '<h3>Recipes</h3>' + g.menu.map(d => `<div class="r"><b>${ic(g, d)} ${esc(g.dishes[d].name)}</b> <span style="color:#2f7a43;font-weight:800">$${g.dishes[d].price}</span><small>${recipeLine(d, g)}</small></div>`).join('')
     + '<div class="r"><small>Chopping and washing: stand still at the board/sink. Cooked food burns if you leave it too long!</small></div>';
   $('recipes').innerHTML = html;
 }
@@ -191,11 +193,12 @@ export function openFridge(g, onPick) {
 }
 
 // ------------------------------------------------------------------ shop
-const TABS = [['menu', '🍔 Menu'], ['kitchen', '🔥 Kitchen'], ['staff', '🧑‍🍳 Staff'], ['auto', '🤖 Automation'], ['dining', '🪑 Dining room'], ['friends', '👥 Regulars']];
+const TABS = [['menu', '🍔 Menu'], ['kitchen', '🔥 Kitchen'], ['staff', '🧑‍🍳 Staff'], ['auto', '🤖 Automation'], ['dining', '🪑 Dining room'], ['lab', '🧪 Recipe Lab'], ['friends', '👥 Regulars']];
 
 export function renderShop(g, tab, onBuy, onFire, friendsApi) {
   $('wallet').textContent = money(Math.floor(g.money));
   if (tab === 'friends') { renderFriends(g, onBuy, onFire, friendsApi); return; }
+  if (tab === 'lab') { renderLab(g, onBuy, onFire, friendsApi); return; }
   $('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${id === tab ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('');
   const cards = [];
   const card = (o) => cards.push(o);
@@ -266,8 +269,10 @@ export function renderSummary(g, onNext) {
     <span class="tot">Profit</span><span class="tot ${s.net >= 0 ? 'pos' : 'neg'}">${money(s.net)}</span>
   </div><div><div style="font-weight:800;margin-top:10px">Reputation: <span style="color:#e0a100">${stars(g.rep)}</span> ${g.rep.toFixed(2)}</div>
   <div class="reviews">${reviews}</div>
-  ${best ? `<div style="font-size:14px">🏆 Best seller: <b>${DISH_ICON[best[0]]} ${C.DISHES[best[0]].name}</b> (${best[1]})</div>` : ''}
+  ${best ? `<div style="font-size:14px">🏆 Best seller: <b>${ic(g, best[0])} ${esc(g.dishes[best[0]].name)}</b> (${best[1]})</div>` : ''}
   ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}
+  ${s.inspected ? `<div style="font-size:14px;margin-top:6px">📋 Health inspection: <b class="grade g${s.inspected.letter}">${s.inspected.letter}</b> ${s.inspected.issues.length ? '· ' + s.inspected.issues.join(', ') : '· Spotless kitchen!'}</div>` : ''}
+  ${customLine(g, s)}
   ${s.walked > 5 ? `<div style="font-size:14px;margin-top:6px">👣 You walked <b>${fmtDist(s.walked)}</b> today. Your footprints will show on the floor during prep: rearrange stations to cut the long trips.</div>` : ''}</div></div>
   <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn alt" id="postcard">📸 Postcard</button><button class="btn go" id="sumnext">Continue</button></div>`;
   $('sumnext').onclick = onNext;
@@ -291,7 +296,7 @@ export function renderStats(g) {
   $('stats').innerHTML = `<div class="stats" style="grid-template-columns:1fr auto;font-size:14px;margin:4px 0 12px">
     <span>Days open</span><b>${st.days}</b><span>Guests served</span><b>${st.served}</b>
     <span>Best day</span><b>$${st.bestDay}</b><span>Total takings</span><b>$${Math.round(st.totalEarned)}</b>
-    <span>Staff</span><b>${g.staffList.length}</b><span>Dishes on the menu</span><b>${g.menu.length}/${C.DISH_ORDER.length}</b>
+    <span>Staff</span><b>${g.staffList.length}</b><span>Dishes on the menu</span><b>${g.menu.length}/${g.dishOrder.length}</b>
     <span>Distance walked</span><b>${fmtDist(st.walked || 0)}</b>
     <span>Goals</span><b>${g.goalIndex}/${C.GOALS.length}${g.won ? ' 🥄' : ''}</b></div>
     ${goal ? `<div style="font-size:13px;color:var(--muted)">Next: ${goal.text}</div>` : ''}`;
@@ -308,7 +313,7 @@ function renderFriends(g, onBuy, onFire, api) {
   const list = g.friends.map((f, i) => `<div class="item"><div class="top" style="align-items:center;gap:10px">
       <canvas class="face" data-face="${esc(f.name)}" width="8" height="8"></canvas><span class="t" style="flex:1">${esc(f.name)}</span>
       <button class="btn small alt" data-rm="${i}">Remove</button></div>
-      <div class="d">${f.visits ? `Visited ${f.visits} time${f.visits > 1 ? 's' : ''}.` : 'Hasn’t visited yet.'} ${f.fav ? `The usual: <b>${DISH_ICON[f.fav] || ''} ${C.DISHES[f.fav].name}</b>.` : 'Will pick a favourite on their first visit.'}</div></div>`).join('');
+      <div class="d">${f.visits ? `Visited ${f.visits} time${f.visits > 1 ? 's' : ''}.` : 'Hasn’t visited yet.'} ${f.fav ? `The usual: <b>${ic(g, f.fav)} ${esc(g.dishes[f.fav]?.name || '')}</b>.` : 'Will pick a favourite on their first visit.'}</div></div>`).join('');
   $('shopitems').innerHTML = `<div class="item" style="grid-column:1/-1;background:#fff8e6">
       <div class="t">Invite your friends 👥</div>
       <div class="d">Type a Minecraft Java username. They’ll drop by as regulars wearing their real skin, with a nameplate. Regulars have a usual order, wait longer for you, tip extra, and sign their reviews. Up to ${C.MAX_FRIENDS} friends; each one has a ${Math.round(C.FRIEND_VISIT_CHANCE * 100)}% chance to visit each day.</div>
@@ -336,7 +341,8 @@ export function renderPaper(g) {
   if (!last && g.stats.days) { headline = `Another day at Order Up!`; story = `${g.stats.served} diners fed so far. Reputation stands at ${g.rep.toFixed(1)} stars.`; }
   if (last) {
     const critic = last.reviews?.find(r => r.critic);
-    if (critic) { headline = `Critic gives Order Up! ${'★'.repeat(Math.round(critic.stars))}`; story = `“${critic.text}” The city’s toughest food critic dropped in unannounced yesterday.`; }
+    if (last.inspected) { const L = last.inspected.letter; headline = L === 'A' ? 'Inspector: Order Up! kitchen spotless' : L === 'B' ? 'Inspector gives Order Up! a B' : 'Health inspector slams Order Up!'; story = L === 'A' ? 'The city health inspector left with nothing to write down. An “A” now hangs in the window.' : `Notes from the inspection: ${last.inspected.issues.join('; ').toLowerCase() || 'general mess'}. The grade is posted in the window for every guest to see.`; }
+    else if (critic) { headline = `Critic gives Order Up! ${'★'.repeat(Math.round(critic.stars))}`; story = `“${critic.text}” The city’s toughest food critic dropped in unannounced yesterday.`; }
     else if (last.served && last.revenue + last.tips >= g.stats.bestDay && g.stats.days > 1) { headline = 'Record day at Order Up!'; story = `${last.served} diners and $${Math.round(last.revenue + last.tips)} through the till: the best day yet.`; }
     else if (last.walkouts > last.served * 0.3) { headline = 'Queues, waits and walk-outs'; story = `${last.walkouts} hungry customers gave up yesterday. “The place needs more hands,” said one.`; }
     else { headline = `${last.served} diners fed on ${last.weekday}`; story = `Reputation now stands at ${g.rep.toFixed(1)} stars. ${last.reviews?.[0] ? `“${last.reviews[0].text}”` : ''}`; }
@@ -357,4 +363,85 @@ export function renderPaper(g) {
     ${goal ? `<div class="ad"><b>WANTED:</b> ${esc(goal.text)}. Reward: $${goal.reward}.</div>` : '<div class="ad"><b>Golden Spoon holder.</b> Keep the standard high!</div>'}
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn alt" id="papershop">🛒 Shop</button><button class="btn go" id="paperopen">Open the doors ▶</button></div>`;
   $('paper').classList.add('show');
+}
+
+function customLine(g, s) {
+  const mine = Object.entries(s.dishes || {}).filter(([d]) => g.dishes[d]?.custom);
+  if (!mine.length) return '';
+  return `<div style="font-size:14px;margin-top:6px">🧪 Your inventions: ${mine.map(([d, n]) => `<b>${ic(g, d)} ${esc(g.dishes[d].name)}</b> ×${n}`).join(', ')}</div>`;
+}
+
+// ------------------------------------------------------------------ Recipe Lab
+const lab = { parts: [], icon: C.LAB_ICONS[0], name: '', price: null };
+const starRow = a => { const n = Math.round(a); return '★'.repeat(n) + '☆'.repeat(5 - n); };
+
+function renderLab(g, onBuy, onFire, api) {
+  const rerender = () => renderLab(g, onBuy, onFire, api);
+  $('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${id === 'lab' ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('');
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => renderShop(g, b.dataset.tab, onBuy, onFire, api));
+  $('shop').dataset.tab = 'lab';
+  $('wallet').textContent = money(Math.floor(g.money));
+  const comps = g.labComponents();
+  lab.parts = lab.parts.filter(p => comps.includes(p));
+  const taste = C.tasteOf(lab.parts);
+  const check = lab.parts.length ? g.labCheck(lab.parts) : null;
+  const full = g.custom.length >= C.LAB.max;
+  const price = lab.price ?? taste.fair;
+  const cname = id => C.ITEMS[id].name;
+  const builder = full ? `<div class="d">Your menu has ${C.LAB.max} inventions. Retire one below to make room.</div>` : `
+    <div class="lab">
+      <div>
+        <div class="lbl">Ingredients your kitchen can make</div>
+        <div class="comps">${comps.map(id => `<button class="cbtn" data-add="${id}" ${lab.parts.length >= C.LAB.maxParts ? 'disabled' : ''}>${C.COMPONENT_ICON[id]} ${cname(id)}</button>`).join('')}</div>
+        <div class="lbl">On the plate <small>(click to take off)</small></div>
+        <div class="tray">${lab.parts.length ? lab.parts.map((id, i) => `<button class="cbtn on" data-rm="${i}">${C.COMPONENT_ICON[id]} ${cname(id)} ✕</button>`).join('') : '<span class="d">Empty plate. Pick up to ' + C.LAB.maxParts + ' things.</span>'}</div>
+      </div>
+      <div class="tastebox">
+        <div class="lbl">Taste test</div>
+        ${lab.parts.length ? `<div class="bigstars">${starRow(taste.appeal)}</div><ul class="notes">${taste.notes.map(n => `<li>${n}</li>`).join('')}</ul>
+          <div class="d">Guests would happily pay about <b>$${taste.fair}</b>.</div>` : '<div class="d">Put something on the plate and the chef will taste it.</div>'}
+        ${check ? `<div class="labwarn">${check}</div>` : ''}
+        <div class="lbl">Name</div>
+        <input id="labname" maxlength="${C.LAB.nameMax}" placeholder="e.g. The Big Catch" value="${esc(lab.name)}" autocomplete="off" spellcheck="false">
+        <div class="icons">${C.LAB_ICONS.map(i => `<button class="ibtn ${i === lab.icon ? 'on' : ''}" data-icon="${i}">${i}</button>`).join('')}</div>
+        <div class="lbl">Price</div>
+        <div class="pricer"><button class="btn small alt" data-p="-1">−</button><b id="labprice">$${price}</b><button class="btn small alt" data-p="1">+</button><span id="labpricenote" class="d">${priceNote(price, taste.fair)}</span></div>
+        <div id="labmsg" class="labwarn"></div>
+        <button class="btn go" id="labmake" ${!lab.parts.length || check || g.money < C.LAB.fee ? 'disabled' : ''}>Put it on the menu (${money(C.LAB.fee)})</button>
+      </div>
+    </div>`;
+  const cards = g.custom.map(c => {
+    const d = g.dishes[c.id];
+    const rated = c.rateN ? ` · guests rate it ${(c.rateSum / c.rateN).toFixed(1)}★` : '';
+    return `<div class="item"><div class="top"><span class="t">${d.icon} ${esc(d.name)}</span><span class="p" style="color:var(--muted);font-size:14px">${starRow(d.appeal)}</span></div>
+      <div class="d">${d.parts.map(p => C.COMPONENT_ICON[p]).join(' ')} · ${d.parts.map(cname).join(' + ')}</div>
+      <div class="d">Sold ${c.sold || 0}${rated}.</div>
+      <div class="pricer"><button class="btn small alt" data-cp="${c.id}" data-d="-1">−</button><b>$${d.price}</b><button class="btn small alt" data-cp="${c.id}" data-d="1">+</button><span class="d">${priceNote(d.price, d.fair)}</span></div>
+      <button class="btn small alt" data-retire="${c.id}">Retire</button></div>`;
+  }).join('');
+  $('shopitems').innerHTML = `<div class="item" style="grid-column:1/-1;background:#fff8e6">
+      <div class="t">🧪 Invent a dish</div>
+      <div class="d">Combine anything your kitchen can make into a brand-new dish, name it and price it. Your cooks learn it automatically. Good combinations get ordered more and earn better reviews; weird ones (or greedy prices) won’t. Developing a recipe costs ${money(C.LAB.fee)}.</div>
+      ${builder}</div>` + cards;
+  const q = sel => $('shopitems').querySelectorAll(sel);
+  q('[data-add]').forEach(b => b.onclick = () => { lab.parts.push(b.dataset.add); lab.price = null; rerender(); });
+  q('[data-rm]').forEach(b => b.onclick = () => { lab.parts.splice(+b.dataset.rm, 1); lab.price = null; rerender(); });
+  q('[data-icon]').forEach(b => b.onclick = () => { lab.icon = b.dataset.icon; rerender(); });
+  q('[data-p]').forEach(b => b.onclick = () => { lab.price = Math.max(2, Math.min(99, price + +b.dataset.p)); rerender(); });
+  q('[data-cp]').forEach(b => b.onclick = () => { api.lab.price(b.dataset.cp, g.dishes[b.dataset.cp].price + +b.dataset.d); rerender(); });
+  q('[data-retire]').forEach(b => b.onclick = () => { if (confirm(`Take ${g.dishes[b.dataset.retire].name} off the menu for good?`)) { api.lab.retire(b.dataset.retire); rerender(); } });
+  const nm = $('labname');
+  if (nm) { nm.oninput = () => { lab.name = nm.value; }; nm.onkeydown = e => e.stopPropagation(); }
+  const mk = $('labmake');
+  if (mk) mk.onclick = () => {
+    const err = api.lab.create({ name: lab.name, icon: lab.icon, parts: lab.parts, price });
+    if (err) { $('labmsg').textContent = err; return; }
+    toast(`🧪 <b>${esc(lab.name.trim())}</b> is on the menu!`);
+    Object.assign(lab, { parts: [], name: '', price: null, icon: C.LAB_ICONS[0] });
+    rerender();
+  };
+}
+function priceNote(price, fair) {
+  const r = price / fair;
+  return r > 1.35 ? '😠 Overpriced: few will order it' : r > 1.1 ? '🤨 A bit steep' : r < 0.8 ? '🤑 A steal (you’re leaving money on the table)' : '🙂 Fair price';
 }

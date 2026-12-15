@@ -238,3 +238,65 @@ export const FRIEND_REVIEWS = {
 
 // station rows that can be rearranged in prep (stations only swap within their own row)
 export const LAYOUT_ROWS = { back: 0, pass: 3 };
+
+// ------------------------------------------------------------------ Recipe Lab (invent your own dishes)
+export const LAB = { fee: 120, max: 4, maxParts: 5, nameMax: 22 };
+export const LAB_ICONS = ['🍽️', '🥪', '🌯', '🌮', '🥙', '🍱', '🥘', '🍛', '🍜', '🧆', '🥞', '🥧', '🍤', '🌭', '🥗', '⭐'];
+export const COMPONENT_ICON = { bun: '🍞', patty_cooked: '🍖', cheese: '🧀', lettuce_chopped: '🥬', tomato_chopped: '🍅', fries: '🍟',
+  fish_fried: '🐟', pasta_cooked: '🍝', steak_cooked: '🥩', soup: '🥣' };
+// what each component is worth on a plate, and how well pairs go together (-2 clash .. +2 classic)
+const FLAVOR_VALUE = { bun: 2, patty_cooked: 5, cheese: 2, lettuce_chopped: 2, tomato_chopped: 2, fries: 4, fish_fried: 8, pasta_cooked: 7, steak_cooked: 14, soup: 7 };
+const PAIRS = {
+  'bun+patty_cooked': 2, 'bun+cheese': 1, 'bun+steak_cooked': 1.5, 'bun+fish_fried': 1.5, 'bun+lettuce_chopped': 0.5, 'bun+tomato_chopped': 0.5, 'bun+soup': 1,
+  'bun+pasta_cooked': -2, 'bun+bun': -1,
+  'cheese+patty_cooked': 2, 'lettuce_chopped+patty_cooked': 1, 'patty_cooked+tomato_chopped': 1, 'fries+patty_cooked': 1, 'patty_cooked+patty_cooked': 1,
+  'patty_cooked+steak_cooked': -1, 'fish_fried+patty_cooked': -1.5, 'pasta_cooked+patty_cooked': 1, 'patty_cooked+soup': -1,
+  'cheese+tomato_chopped': 1, 'cheese+lettuce_chopped': 0.5, 'cheese+fries': 1.5, 'cheese+pasta_cooked': 2, 'cheese+steak_cooked': 0.5, 'cheese+fish_fried': -2,
+  'cheese+soup': 1, 'cheese+cheese': 0.5,
+  'lettuce_chopped+tomato_chopped': 2, 'lettuce_chopped+steak_cooked': 1, 'fish_fried+lettuce_chopped': 1, 'fries+lettuce_chopped': -0.5,
+  'lettuce_chopped+pasta_cooked': -1, 'lettuce_chopped+soup': -1.5, 'lettuce_chopped+lettuce_chopped': -0.5,
+  'pasta_cooked+tomato_chopped': 2, 'steak_cooked+tomato_chopped': 0.5, 'fish_fried+tomato_chopped': 0.5, 'tomato_chopped+tomato_chopped': -0.5,
+  'fish_fried+fries': 2, 'fries+steak_cooked': 2, 'fries+pasta_cooked': -2, 'fries+soup': -1,
+  'fish_fried+steak_cooked': -1, 'fish_fried+soup': -0.5, 'pasta_cooked+steak_cooked': -0.5, 'pasta_cooked+soup': -1.5, 'soup+steak_cooked': -0.5,
+  'steak_cooked+steak_cooked': -1, 'soup+soup': -1, 'fish_fried+fish_fried': -0.5, 'fries+fries': 0, 'pasta_cooked+pasta_cooked': -1,
+};
+const MAINS = new Set(['patty_cooked', 'steak_cooked', 'fish_fried', 'pasta_cooked', 'soup']);
+const pairKey = (a, b) => [a, b].sort().join('+');
+/** The chef's taste test: appeal 1-5, a fair price, and a couple of notes. Deterministic. */
+export function tasteOf(parts) {
+  if (!parts.length) return { appeal: 0, fair: 0, notes: [] };
+  let sum = 0, best = null, worst = null;
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+    const v = PAIRS[pairKey(parts[i], parts[j])] ?? 0;
+    sum += v;
+    if (!best || v > best.v) best = { v, a: parts[i], b: parts[j] };
+    if (!worst || v < worst.v) worst = { v, a: parts[i], b: parts[j] };
+  }
+  const n = parts.length, pairs = n * (n - 1) / 2;
+  const mains = parts.filter(p => MAINS.has(p)).length;
+  let appeal = n === 1 ? 2.6 : 2.7 + 0.9 * sum / Math.pow(pairs, 0.6) - 0.45 * Math.max(0, mains - 2);
+  appeal = Math.round(Math.max(1, Math.min(5, appeal)) * 10) / 10;
+  const value = parts.reduce((a, p) => a + FLAVOR_VALUE[p], 0);
+  const fair = Math.max(3, Math.round(value * (0.75 + appeal * 0.13)));
+  const nm = id => ITEMS[id].name.toLowerCase();
+  const notes = [];
+  if (best && best.v >= 1.5) notes.push(`${cap(nm(best.a))} with ${nm(best.b)}: a classic.`);
+  else if (best && best.v >= 1) notes.push(`${cap(nm(best.a))} and ${nm(best.b)} work nicely.`);
+  if (worst && worst.v <= -1.5) notes.push(`${cap(nm(worst.a))} with ${nm(worst.b)}? That clashes.`);
+  else if (worst && worst.v <= -1) notes.push(`${cap(nm(worst.a))} and ${nm(worst.b)} don’t really go.`);
+  if (mains > 2) notes.push('Too many big things on one plate.');
+  if (n === 1) notes.push('A bit plain on its own.');
+  notes.push(appeal >= 4.3 ? 'Chef’s kiss. This could be a hit.' : appeal >= 3.5 ? 'Tasty. Guests will like it.' : appeal >= 2.6 ? 'It’s… fine.' : 'Honestly? Nobody wants this.');
+  return { appeal, fair, notes };
+}
+const cap = t => t[0].toUpperCase() + t.slice(1);
+export const CUSTOM_REVIEWS = {
+  good: ['The {n} is incredible. Who came up with that?', 'Came back just for the {n}.', 'Order the {n}. Trust me.', 'The {n} should be famous.'],
+  ok: ['The {n} was interesting.', 'Tried the {n}. Not bad!'],
+  bad: ['The {n}... why?', 'Whoever invented the {n} owes me a refund.', 'I regret ordering the {n}.'],
+  pricey: ['Way too much money for the {n}.', 'The {n} is a rip-off.'],
+};
+
+// ------------------------------------------------------------------ health inspector
+export const INSPECTOR = { fromDay: 3, chance: 0.22, stops: 3, perStop: 5 };
+export const GRADE_EFFECT = { A: 0.08, B: 0, C: -0.12 };

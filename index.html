@@ -88,6 +88,28 @@ button { font: inherit; cursor: pointer; border: 0; }
 .bubble.name::after { border-top-color: #2c7a7b; }
 .review .by { color: var(--teal); }
 canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 6px; background: #eadbc0; }
+/* Recipe Lab */
+.lab { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin-top: 10px; }
+.lab .lbl { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 10px 0 6px; }
+.lab .lbl small { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.comps, .tray, .icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.tray { min-height: 40px; padding: 8px; border: 2px dashed #e0cfae; border-radius: 12px; background: #fff; }
+.cbtn { font: 600 14px Rubik, sans-serif; border: 0; border-radius: 999px; padding: 6px 12px; background: #f1e4c8; color: var(--ink); cursor: pointer; }
+.cbtn:hover:not(:disabled) { background: var(--mustard); }
+.cbtn:disabled { opacity: .45; cursor: default; }
+.cbtn.on { background: #2c7a7b; color: #fff; }
+.ibtn { font-size: 20px; width: 36px; height: 36px; border-radius: 10px; border: 2px solid transparent; background: #f1e4c8; cursor: pointer; padding: 0; }
+.ibtn.on { border-color: var(--wine); background: #fff; }
+.tastebox { background: #fff; border-radius: 14px; padding: 4px 14px 14px; box-shadow: inset 0 0 0 2px #f1e4c8; }
+.tastebox input { width: 100%; box-sizing: border-box; font: 500 16px Rubik, sans-serif; padding: 8px 10px; border-radius: 10px; border: 2px solid #e0cfae; margin-bottom: 8px; }
+.bigstars { font-size: 28px; color: #e9a21f; letter-spacing: 2px; }
+.notes { margin: 4px 0 6px; padding-left: 18px; font-size: 14px; }
+.labwarn { color: var(--red); font-size: 14px; font-weight: 600; min-height: 4px; margin: 4px 0; }
+.pricer { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; flex-wrap: wrap; }
+.pricer b { font-size: 20px; min-width: 44px; text-align: center; }
+.grade { display: inline-block; width: 24px; text-align: center; border-radius: 6px; color: #fff; }
+.grade.gA { background: #2f8f5b; } .grade.gB { background: #d9a21b; } .grade.gC { background: #c0392b; }
+@media (max-width: 760px) { .lab { grid-template-columns: 1fr; } }
 /* The Daily Dish */
 .card.paper { max-width: 720px; background: #f6f0e2; font-family: Georgia, 'Times New Roman', serif; color: #1f1a16; box-shadow: var(--shadow); }
 .paper .mast { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px double #1f1a16; padding-bottom: 6px; font-size: 13px; font-style: italic; }

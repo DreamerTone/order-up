@@ -182,6 +182,7 @@ export function paintSkin(seed, role = 'guest', accent, look = {}) {
   if (role === 'host') { shirt = accent || '#7a1f2b'; pants = '#1e1e1e'; }
   if (role === 'washer') { shirt = '#7d8b99'; pants = '#3b4652'; }
   if (role === 'critic') { shirt = '#1b1b1b'; pants = '#1b1b1b'; }
+  if (role === 'inspector') { shirt = '#3d5a80'; pants = '#2b2d42'; }
   // box regions: (u, v, w, h, d)
   const boxFill = (u, v, w, h, d, col, topCol) => {
     fill(topCol || col, u + d, v, w * 2, d);                   // top + bottom

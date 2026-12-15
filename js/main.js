@@ -68,6 +68,11 @@ async function boot() {
       return { note };
     },
     remove(name) { game.removeFriend(name); store.del(FRIEND_KEY(name)); world.friendSkins.delete(name.toLowerCase()); persist(); },
+    lab: {
+      create(d) { const e = game.createDish(d); if (!e) { persist(); UI.renderRecipes(game); } else A.sfx('error'); return e; },
+      price(id, p) { game.setDishPrice(id, p); persist(); UI.renderRecipes(game); A.sfx('click'); },
+      retire(id) { game.retireDish(id); persist(); UI.renderRecipes(game); },
+    },
     drawFace(cv, name) { // 8x8 face (+ hat layer) from the skin
       const skin = world.friendSkins.get(name.toLowerCase());
       const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
@@ -335,6 +340,20 @@ async function boot() {
     const ui = params.get('ui');
     if (ui === 'shop') { game.money = 420; openShop(params.get('tab') || 'menu'); }
     if (ui === 'paper') { game = new Game({ ...demoSave(), day: 12, friends: [{ name: 'Notch', fav: 'burger', visits: 3 }, { name: 'jeb_', fav: null, visits: 0 }] }, { seed: 3 }); showPaper(); }
+    if (ui === 'lab') {
+      game = new Game({ ...demoSave(), custom: [{ id: 'my1', name: 'The Big Catch', icon: '🍤', parts: ['bun', 'fish_fried', 'lettuce_chopped'], price: 14, sold: 23, rateSum: 96, rateN: 23 }],
+        menu: [...demoSave().menu, 'my1'], stats: { ...demoSave().stats, invented: 1 } }, { seed: 3 });
+      openShop('lab');
+      document.querySelector('[data-add="pasta_cooked"]')?.click(); document.querySelector('[data-add="cheese"]')?.click(); document.querySelector('[data-add="tomato_chopped"]')?.click();
+      $('labname').value = 'Triple Threat';
+    }
+    if (ui === 'inspect') {
+      game = new Game(demoSave(), { seed: 3 }); game.forceInspection = { at: 2 }; game.startDay();
+      for (let i = 0; i < 30 * 9; i++) game.update(1 / 30); game.events.length = 0;
+    }
+    if (ui === 'graded') {
+      game = new Game({ ...demoSave(), grade: { letter: 'A', day: 8, score: 96, issues: [] } }, { seed: 3 });
+    }
     if (ui === 'friends') { game = new Game({ ...demoSave(), friends: [{ name: 'Notch', fav: 'burger', visits: 3 }] }, { seed: 3 }); openShop('friends'); }
     if (ui === 'layout') {
       game = new Game(demoSave(), { seed: 3 }); game.startDay();
