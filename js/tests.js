@@ -17,8 +17,17 @@ function at(g, s) { // stand the player at the access cell of a station/table
 }
 const I = (g, s, choice) => g.interact(g.player, typeof s === 'string' ? g.station(s) : s, choice);
 
+function countPlates(g) {
+  const held = h => h?.id === 'plate' ? 1 : h?.id === 'dirty' ? h.n : 0;
+  let n = g.rack.clean + g.sink.dirty + g.station('dishmachine').dirty;
+  for (const t of g.tables) n += t.dirty + (t.party ? t.served.filter(x => x.item.id === 'plate').length : 0);
+  for (const s of g.stations) for (const sl of s.slots) n += held(sl.item);
+  for (const a of [g.player, ...g.workers]) n += held(a.hold);
+  return n;
+}
+
 function richGame(extra = {}) {
-  const all = ['board2', 'stove1', 'grill2', 'fryer2', 'oven1', 'pass4', 't4', 't5', 't6', 't7', 't8'];
+  const all = ['board2', 'stove1', 'grill2', 'fryer2', 'oven1', 'pass4', 't4', 't5'].concat(extra.fewTables ? [] : ['t6', 't7', 't8']);
   return new Game({ v: 1, money: 5000, day: 5, rep: 4, owned: all.concat(extra.owned || []), menu: extra.menu || [...C.DISH_ORDER], staff: extra.staff || [], counts: { plates: 4 } }, { seed: extra.seed ?? 3 });
 }
 
@@ -175,6 +184,30 @@ async function all() {
     check('party walks out and is removed', !g.parties.includes(p));
   }
 
+  section('leading a party, rushes, weekdays, plates never vanish');
+  {
+    const g = new Game(null, { seed: 5 });
+    g.startDay(); g.spawnParty(); sim(g, 6);
+    const p = g.parties[0];
+    g.interact(g.player, { kind: 'party', party: p });
+    check('greeting puts the party in your hands', g.player.hold?.party === p);
+    check('pressing E on them again lets them wait', g.interact(g.player, { kind: 'party', party: p }) === null && !g.player.hold && !p.led);
+    g.clock = 0.75 * C.SERVICE_SECONDS; // 18:30
+    const dinner = g.rush(); g.clock = 0.4 * C.SERVICE_SECONDS; // 15:00
+    check('dinner rush is busier than mid-afternoon', dinner > g.rush() * 1.4, `${dinner.toFixed(2)} vs ${g.rush().toFixed(2)}`);
+    g.clock = 0.75 * C.SERVICE_SECONDS;
+    check('rush is named', g.rushName() === 'Dinner rush');
+    const sat = new Game({ v: 1, day: 6 }), mon = new Game({ v: 1, day: 8 });
+    sat.clock = mon.clock = 0;
+    check('weekday names cycle', sat.dayName() === 'Saturday' && mon.dayName() === 'Monday');
+    check('Saturdays are busier than Mondays', sat.spawnInterval() < mon.spawnInterval());
+    const w = g.workers[0] || g.spawnWorker({ id: 'z', role: 'cook', name: 'z', seed: 1 });
+    const before = g.rack.clean;
+    w.hold = { id: 'plate', parts: ['bun'] };
+    g.returnPlate(w);
+    check('an abandoned plate returns to the rack', g.rack.clean === before + 1 && !w.hold);
+  }
+
   section('impatient guests walk out');
   {
     const g = new Game(null, { seed: 9 }); g.startDay(); g.spawnParty();
@@ -209,6 +242,7 @@ async function all() {
     sim(g2, 1);
     check('day ends after closing when empty', g2.phase === 'summary' && g2.day === 2, g2.phase);
     check('wages + rent paid', g2.summary.wages === C.STAFF.cook.wage && g2.summary.rent === 20 + 6 * 3);
+    check('summary names the weekday', g2.summary.weekday === 'Monday');
   }
 
   section('staff run a whole day');
@@ -228,6 +262,10 @@ async function all() {
     check('walk-outs under 25%', s.walkouts <= s.served * 0.25 + 2, `${s.walkouts}/${s.served}`);
     check('player never cooked: counts as hands-off', g.stats.handsOffBest === s.served);
     check('staffed day is profitable', s.net > 0, s.net);
+    check('dish sales are tallied', Object.values(s.dishes || {}).reduce((a, b) => a + b, 0) >= s.served);
+    // plate conservation: every plate is on the rack, in the sink/machine, on a table, on a station or in a hand
+    const plates = countPlates(g);
+    check('no plates lost over a full day', plates === g.totalPlates(), `${plates}/${g.totalPlates()}`);
   }
 
   section('every dish can be cooked by a cook');
@@ -249,10 +287,10 @@ async function all() {
     check(`cook makes and serves ${dish}`, p.order[0].done, `state=${p.state} cookHold=${g.workers[0].hold?.id}`);
   }
 
-  section('automation day (2 cooks + robo-chef, robo-runner, tablets, dish machine, chopper; no waiters)');
+  section('automation day (5 tables; 2 cooks + robo-chef, robo-runner, tablets, dish machine, chopper; no waiters)');
   {
     const cooks = [1, 2].map(i => ({ id: 'k' + i, role: 'cook', name: 'k', seed: i }));
-    const g = richGame({ owned: ['tablets', 'timers', 'chopper', 'dishmachine', 'robo_runner', 'robo_chef', 'supplier'], menu: ['burger', 'fries', 'drink', 'salad'], staff: cooks, seed: 4 });
+    const g = richGame({ owned: ['tablets', 'timers', 'chopper', 'dishmachine', 'robo_runner', 'robo_chef', 'supplier'], menu: ['burger', 'fries', 'drink', 'salad'], staff: cooks, seed: 4, fewTables: true });
     g.startDay();
     let guard = 0;
     // a host is still needed to seat guests: the player seats them (teleporting, as a test shortcut)

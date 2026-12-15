@@ -2,9 +2,8 @@
 
 Run inside Blender (the MCP bridge does: exec(open(path).read())). Works in its own scene "OrderUpAssets",
 so the user's scenes are never touched. Units: 1 = 1 m, Z up (glTF export converts to Y up).
-Style: chunky low-poly with small bevels, flat colours from one palette. Characters keep separate named parts
-(torso, head, armL/armR, legL/legR, hat) so the game can animate them; recolourable materials are named
-Shirt/Pants/Skin/Hair/Accent.
+Style: chunky low-poly with small bevels, flat colours from one palette (matching the voxel skin characters
+built in js/skin.js).
 """
 import bpy
 import math
@@ -24,8 +23,6 @@ PALETTE = {
     'skin': (0.93, 0.74, 0.60), 'glass': (0.70, 0.88, 0.95), 'fire': (1.0, 0.45, 0.10), 'soda': (0.35, 0.12, 0.08),
     'dough': (0.96, 0.86, 0.66), 'pizzaBaked': (0.90, 0.60, 0.25), 'gold': (1.0, 0.76, 0.25), 'plant': (0.25, 0.58, 0.30),
     'pot': (0.20, 0.22, 0.25), 'water': (0.45, 0.70, 0.85), 'dirt': (0.55, 0.45, 0.30), 'soup': (0.85, 0.30, 0.15),
-    # recolourable character materials (the game tints these per person)
-    'Shirt': (0.95, 0.95, 0.93), 'Pants': (0.20, 0.22, 0.30), 'Skin': (0.93, 0.74, 0.60), 'Hair': (0.30, 0.18, 0.10), 'Accent': (0.83, 0.20, 0.18),
 }
 _mats = {}
 
@@ -176,78 +173,7 @@ def asset(fn):
     return fn
 
 
-# ------------------------------------------------------------------ characters
-
-def person(name, hat):
-    """Rig-free character: every limb is its own node, pivots at the joint (shoulder/hip/neck)."""
-    p = []
-    legL = box('legL', (0.16, 0.18, 0.42), (0, 0, 0), 'Pants', 0.04)
-    legR = box('legR', (0.16, 0.18, 0.42), (0, 0, 0), 'Pants', 0.04)
-    for leg, x in ((legL, 0.1), (legR, -0.1)):
-        me = leg.data
-        for v in me.vertices:
-            v.co.z -= 0.21  # pivot at the hip
-        leg.location = (0, x, 0.46)
-        shoe = box(leg.name + '_shoe', (0.24, 0.18, 0.08), (0.04, x, 0.04), 'black', 0.03)
-        p.append(shoe)
-    torso = box('torso', (0.32, 0.46, 0.5), (0, 0, 0.72), 'Shirt', 0.08)
-    apron = box('apron', (0.02, 0.36, 0.4), (0.17, 0, 0.66), 'Accent', 0.01) if hat else None
-    head = sphere('head', 0.2, (0, 0, 0), 'Skin', (1, 1, 1.05))
-    for v in head.data.vertices:
-        v.co.z += 0.2
-    head.location = (0, 0, 0.97)
-    eyeL = sphere('eyeL', 0.028, (0.185, 0.07, 1.2), 'black')
-    eyeR = sphere('eyeR', 0.028, (0.185, -0.07, 1.2), 'black')
-    nose = sphere('nose', 0.035, (0.2, 0, 1.14), 'Skin')
-    hair = sphere('hair', 0.205, (-0.02, 0, 1.2), 'Hair', (1, 1.02, 0.75))
-    head_parts = [eyeL, eyeR, nose, hair]
-    if hat:
-        band = cyl('hatband', 0.17, 0.12, (0, 0, 1.38), 'white', 18, 0.02)
-        puff = sphere('hatpuff', 0.2, (0, 0, 1.52), 'white', (1, 1, 0.7))
-        head_parts += [band, puff]
-    arms = []
-    for nm, y in (('armL', 0.28), ('armR', -0.28)):
-        a = box(nm, (0.13, 0.13, 0.42), (0, 0, 0), 'Shirt', 0.05)
-        for v in a.data.vertices:
-            v.co.z -= 0.19
-        hand = sphere(nm + '_hand', 0.07, (0, y, 0.52), 'Skin')
-        a.location = (0, y, 0.92)
-        arms.append((a, hand))
-    # join limb pieces into their nodes so each limb animates as one
-    def merge(base, extra):
-        for mod in list(base.modifiers):
-            bpy.context.view_layer.objects.active = base
-            bpy.ops.object.modifier_apply(modifier=mod.name)
-        bpy.ops.object.select_all(action='DESELECT')
-        for e in extra:
-            for mod in list(e.modifiers):
-                bpy.context.view_layer.objects.active = e
-                bpy.ops.object.modifier_apply(modifier=mod.name)
-            e.select_set(True)
-        base.select_set(True)
-        bpy.context.view_layer.objects.active = base
-        nm = base.name
-        bpy.ops.object.join()
-        o = bpy.context.view_layer.objects.active
-        o.name = nm
-        return o
-    legL = merge(legL, [p[0]])
-    legR = merge(legR, [p[1]])
-    head = merge(head, head_parts)
-    armL = merge(arms[0][0], [arms[0][1]])
-    armR = merge(arms[1][0], [arms[1][1]])
-    torso = merge(torso, [apron] if apron else [])
-    return group(name, [legL, legR, torso, head, armL, armR], join=False)
-
-
-@asset
-def chef():
-    return person('chef', True)
-
-
-@asset
-def guest():
-    return person('guest', False)
+# Characters are not modelled here: people in the game are Minecraft-format skins built in js/skin.js.
 
 
 # ------------------------------------------------------------------ kitchen stations (1x1 m footprint, front = +X)

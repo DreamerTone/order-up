@@ -38,6 +38,8 @@ button { font: inherit; cursor: pointer; border: 0; }
 .bubble.warn { background: #ffb4a8; } .bubble.warn::after { border-top-color: #ffb4a8; }
 .bubble.ok { background: #c9f2d4; } .bubble.ok::after { border-top-color: #c9f2d4; }
 .bubble.flash { animation: flash .35s steps(2) infinite; }
+.bubble.tag { background: rgba(42,31,26,.82); color: var(--cream); font-size: 11px; font-weight: 700; line-height: 1.25; padding: 3px 8px; }
+.bubble.tag::after { border-top-color: rgba(42,31,26,.82); }
 .bubble .bar { width: 46px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.15); margin: 3px auto 1px; overflow: hidden; }
 .bubble .bar i { display: block; height: 100%; border-radius: 3px; }
 .bubble .ticket span { font-size: 19px; margin: 0 1px; }
@@ -52,7 +54,9 @@ button { font: inherit; cursor: pointer; border: 0; }
 #hud > * { pointer-events: auto; }
 .chip { background: var(--paper); border-radius: 14px; box-shadow: var(--shadow); padding: 8px 14px; }
 #hud-left { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: stretch; }
-#day { font-family: Shrikhand, serif; font-size: 20px; color: var(--wine); }
+#day { font-family: Shrikhand, serif; font-size: 20px; color: var(--wine); line-height: 1; }
+#weekday { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin-top: 2px; }
+#rush { background: var(--mustard); font-weight: 800; display: flex; align-items: center; animation: bob 1.2s ease-in-out infinite; }
 #clock { font-weight: 800; font-size: 18px; display: flex; align-items: center; gap: 8px; }
 #clock .sun { width: 90px; height: 8px; border-radius: 4px; background: #eadbc0; overflow: hidden; }
 #clock .sun i { display: block; height: 100%; background: linear-gradient(90deg, #ffd166, #f4845f, #7a1f2b); }
@@ -175,7 +179,7 @@ button { font: inherit; cursor: pointer; border: 0; }
   #hud-left { gap: 6px; } #hud-right { gap: 6px; }
   #clock .sun, #bookbtn { display: none; }
   #rep { font-size: 0; gap: 0; } #rep b { font-size: 14px; } #rep b::before { content: '★ '; color: #e0a100; }
-  #day { font-size: 16px; }
+  #day { font-size: 16px; } #rush { font-size: 12px; }
   .iconbtn { width: 36px; }
 }
 </style>
@@ -188,7 +192,8 @@ button { font: inherit; cursor: pointer; border: 0; }
 
 <div id="hud">
   <div id="hud-left">
-    <div class="chip"><div id="day">Day 1</div></div>
+    <div class="chip"><div id="day">Day 1</div><div id="weekday"></div></div>
+    <div class="chip" id="rush" style="display:none"></div>
     <div class="chip" id="clock"><span id="time">11:00</span><div class="sun"><i id="sunbar"></i></div></div>
   </div>
   <div class="chip" id="goal"><span class="lbl">Goal</span><span id="goaltext"></span><span class="rw" id="goalrw"></span></div>
@@ -238,7 +243,7 @@ button { font: inherit; cursor: pointer; border: 0; }
   <div class="tabs" id="tabs"></div><div class="items" id="shopitems"></div></div></div>
 <div class="modal" id="summary"><div class="card" id="sumcard"></div></div>
 <div class="modal" id="pause"><div class="card" style="max-width:420px;text-align:center">
-  <h2>Paused</h2><p class="sub">Your game saves at the end of every day.</p>
+  <h2>Paused</h2><p class="sub">Your game saves at the end of every day.</p><div id="stats" style="text-align:left;margin-bottom:14px"></div>
   <div style="display:grid;gap:10px">
     <button class="btn go" id="resume">Resume</button>
     <button class="btn alt" id="musicbtn">Music: on</button>

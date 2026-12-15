@@ -4,20 +4,22 @@
 export const SERVICE_SECONDS = 300;      // one day of service (real seconds), 11:00 -> 21:00
 export const OPEN_HOUR = 11, CLOSE_HOUR = 21;
 export const START_MONEY = 150;
+export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const WEEKDAY_DEMAND = [0.9, 0.9, 1.0, 1.0, 1.2, 1.3, 1.1];   // weekends are busier
 export const START_PLATES = 6;
 
 // Fridge ingredients and their cost per unit.
 export const INGREDIENTS = {
-  bun:       { name: 'Bun',          cost: 0.4 },
-  patty_raw: { name: 'Beef patty',   cost: 1.0 },
-  cheese:    { name: 'Cheese',       cost: 0.3 },
-  lettuce:   { name: 'Lettuce',      cost: 0.3 },
-  tomato:    { name: 'Tomato',       cost: 0.3 },
-  potato:    { name: 'Potato',       cost: 0.25 },
-  pasta_raw: { name: 'Spaghetti',    cost: 0.5 },
-  steak_raw: { name: 'Steak',        cost: 3.5 },
-  fish_raw:  { name: 'Cod fillet',   cost: 2.0 },
-  dough:     { name: 'Pizza dough',  cost: 0.6 },
+  bun:       { name: 'Bun',          cost: 0.4,  icon: '🍞' },
+  patty_raw: { name: 'Beef patty',   cost: 1.0,  icon: '🥩' },
+  cheese:    { name: 'Cheese',       cost: 0.3,  icon: '🧀' },
+  lettuce:   { name: 'Lettuce',      cost: 0.3,  icon: '🥬' },
+  tomato:    { name: 'Tomato',       cost: 0.3,  icon: '🍅' },
+  potato:    { name: 'Potato',       cost: 0.25, icon: '🥔' },
+  pasta_raw: { name: 'Spaghetti',    cost: 0.5,  icon: '🍝' },
+  steak_raw: { name: 'Steak',        cost: 3.5,  icon: '🥩' },
+  fish_raw:  { name: 'Cod fillet',   cost: 2.0,  icon: '🐟' },
+  dough:     { name: 'Pizza dough',  cost: 0.6,  icon: '🫓' },
 };
 
 // Every item that can exist, with its display name and 3D model key.
@@ -199,5 +201,7 @@ export const REVIEWS = {
   2: ['We waited forever.', 'Cold by the time it came.', 'The place needs more hands.'],
   1: ['Walked out hungry.', 'Nobody even took our order!', 'Never again.'],
 };
+
+export const REVIEWS_NO_TABLE = ['Couldn’t even get a table.', 'Packed! We’ll try another night.', 'The queue was out the door.'];
 
 export const FIRST_NAMES = ['Ava', 'Ben', 'Cleo', 'Dev', 'Eli', 'Fern', 'Gus', 'Hana', 'Ivo', 'June', 'Kai', 'Lou', 'Mina', 'Noor', 'Otis', 'Pia', 'Quin', 'Rosa', 'Sol', 'Theo', 'Uma', 'Vic', 'Wren', 'Yuki', 'Zed'];

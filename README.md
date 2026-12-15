@@ -2,6 +2,8 @@
 
 A 3D restaurant sim that runs in the browser. You start alone: seat guests, take orders, cook every dish, run plates, collect the bill and wash up. Profits buy new recipes, kitchen gear, tables and decor, then staff (host, waiters, dishwasher, line cooks), then automation (table tablets, smart timers, auto-chopper, dish machine, Robo-Runner, Robo-Chef). The goal is the Golden Spoon: a 4.7-star reputation and a $2,000 day.
 
+Every day runs Monday to Sunday (weekends are busier), with lunch and dinner rushes. Guests get impatient, food burns, plates run out, and reviews move your reputation, which brings in more guests. A food critic shows up once you're good.
+
 Your chef can wear any Minecraft skin: type a Java username (works when hosted on a normal website such as GitHub Pages) or upload a 64x64 / 64x32 skin PNG. Classic and slim arms are both supported.
 
 ## Play

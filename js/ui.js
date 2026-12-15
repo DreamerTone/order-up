@@ -30,6 +30,10 @@ export function recipeLine(dish) {
 // ------------------------------------------------------------------ HUD
 export function updateHUD(g, opts) {
   $('day').textContent = `Day ${g.day}`;
+  $('weekday').textContent = g.dayName().slice(0, 3);
+  const rush = g.rushName();
+  $('rush').style.display = rush ? '' : 'none';
+  if (rush) $('rush').textContent = '🔥 ' + rush;
   const f = g.phase === 'service' || g.phase === 'closing' ? Math.min(1, g.clock / C.SERVICE_SECONDS) : 0;
   const mins = Math.floor((C.OPEN_HOUR + f * (C.CLOSE_HOUR - C.OPEN_HOUR)) * 60);
   $('time').textContent = g.phase === 'closing' ? 'Closing' : g.phase === 'service' ? `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}` : 'Prep';
@@ -61,7 +65,10 @@ export function hintFor(g, t) {
   if (!t) return null;
   const h = g.player.hold;
   const hn = h ? g.itemName(h) : '';
-  if (t.kind === 'party') return h ? { why: true, text: 'Free your hands to greet guests' } : { text: `Greet the party of ${t.party.size}` };
+  if (t.kind === 'party') {
+    if (t.party.led === g.player) return { text: 'Let them wait by the door' };
+    return h ? { why: true, text: 'Free your hands to greet guests' } : { text: `Greet the party of ${t.party.size}` };
+  }
   if (t.cells) {
     if (!t.owned) return { why: true, text: `Table for sale: $${t.price}` };
     const p = t.party;
@@ -170,7 +177,7 @@ export function renderRecipes(g) {
 export function openFridge(g, onPick) {
   const grid = $('fridgegrid');
   const list = g.fridgeChoices();
-  grid.innerHTML = list.map((id, i) => `<button class="ing" data-ing="${id}"><span class="n">${C.INGREDIENTS[id].name}</span><span class="c">$${g.ingredientCost(id).toFixed(2)}</span><span class="kbd k">${i + 1}</span></button>`).join('');
+  grid.innerHTML = list.map((id, i) => `<button class="ing" data-ing="${id}"><span class="n">${C.INGREDIENTS[id].icon} ${C.INGREDIENTS[id].name}</span><span class="c">$${g.ingredientCost(id).toFixed(2)}</span><span class="kbd k">${i + 1}</span></button>`).join('');
   grid.querySelectorAll('.ing').forEach(b => b.onclick = () => onPick(b.dataset.ing));
   $('fridge').classList.add('show');
   return list;
@@ -238,13 +245,20 @@ export function renderSummary(g, onNext) {
   const s = g.summary;
   const row = (label, v, cls = '') => `<span>${label}</span><span class="${cls}">${v}</span>`;
   const reviews = s.reviews.length ? s.reviews.map(r => `<div class="review"><span class="s">${'★'.repeat(Math.round(r.stars))}${'☆'.repeat(5 - Math.round(r.stars))}</span> ${r.critic ? '<b>Food critic:</b> ' : ''}“${r.text}”</div>`).join('') : '<div class="review">No reviews today.</div>';
-  $('sumcard').innerHTML = `<h2>Day ${s.day} done!</h2><p class="sub">${s.served} guests served${s.walkouts ? `, ${s.walkouts} walked out` : ''}${s.turnedAway ? `, ${s.turnedAway} saw the queue and left` : ''}.</p>
+  const best = Object.entries(s.dishes || {}).filter(([d]) => d !== 'drink').sort((a, b) => b[1] - a[1])[0];
+  const advice = s.walkouts > s.served * 0.3 ? 'Lots of walk-outs: hire help or buy gear that speeds you up.'
+    : s.turnedAway > 3 ? 'People saw the queue and left: more tables (or a host) would catch them.'
+    : g.rack.clean < 3 && !g.staffList.some(x => x.role === 'washer') ? 'Plates ran low: a dishwasher or more plates would help.' : '';
+  $('sumcard').innerHTML = `<h2>${s.weekday || ''} done!</h2><p class="sub">Day ${s.day} · ${s.served} guests served${s.walkouts ? `, ${s.walkouts} walked out` : ''}${s.turnedAway ? `, ${s.turnedAway} saw the queue and left` : ''}.</p>
+  ${s.inRed ? '<div class="review" style="border-color:#f3b0ae;background:#fff1f0"><b>You’re in the red.</b> Wages and rent come first: cook cheaper dishes or let someone go until you recover. You can’t buy upgrades while broke.</div>' : ''}
   <div class="sumgrid"><div class="stats">
     ${row('Food sales', money(s.revenue), 'pos')}${row('Tips', money(s.tips), 'pos')}${row('Ingredients', money(-s.ingredients), 'neg')}
     ${row('Wages', money(-s.wages), 'neg')}${row('Rent', money(-s.rent), 'neg')}
     <span class="tot">Profit</span><span class="tot ${s.net >= 0 ? 'pos' : 'neg'}">${money(s.net)}</span>
   </div><div><div style="font-weight:800;margin-top:10px">Reputation: <span style="color:#e0a100">${stars(g.rep)}</span> ${g.rep.toFixed(2)}</div>
-  <div class="reviews">${reviews}</div></div></div>
+  <div class="reviews">${reviews}</div>
+  ${best ? `<div style="font-size:14px">🏆 Best seller: <b>${DISH_ICON[best[0]]} ${C.DISHES[best[0]].name}</b> (${best[1]})</div>` : ''}
+  ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}</div></div>
   <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn go" id="sumnext">Continue</button></div>`;
   $('sumnext').onclick = onNext;
   $('summary').classList.add('show');
@@ -258,4 +272,16 @@ export function toast(text, cls = '') {
   $('toasts').appendChild(el);
   while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
   setTimeout(() => { el.style.transition = 'opacity .4s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 420); }, cls === 'goal' ? 3800 : 2400);
+}
+
+// ------------------------------------------------------------------ career stats (pause menu)
+export function renderStats(g) {
+  const st = g.stats;
+  const goal = C.GOALS[g.goalIndex];
+  $('stats').innerHTML = `<div class="stats" style="grid-template-columns:1fr auto;font-size:14px;margin:4px 0 12px">
+    <span>Days open</span><b>${st.days}</b><span>Guests served</span><b>${st.served}</b>
+    <span>Best day</span><b>$${st.bestDay}</b><span>Total takings</span><b>$${Math.round(st.totalEarned)}</b>
+    <span>Staff</span><b>${g.staffList.length}</b><span>Dishes on the menu</span><b>${g.menu.length}/${C.DISH_ORDER.length}</b>
+    <span>Goals</span><b>${g.goalIndex}/${C.GOALS.length}${g.won ? ' 🥄' : ''}</b></div>
+    ${goal ? `<div style="font-size:13px;color:var(--muted)">Next: ${goal.text}</div>` : ''}`;
 }

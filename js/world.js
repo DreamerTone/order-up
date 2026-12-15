@@ -52,15 +52,19 @@ export class World {
   async load(onProgress) {
     const loader = new GLTFLoader();
     let done = 0;
-    await Promise.all(MODEL_NAMES.map(n => new Promise(res => {
-      loader.load(`assets/models/${n}.glb`, g => {
-        const o = g.scene;
-        o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-        this.models[n] = o;
-        onProgress?.(++done / MODEL_NAMES.length);
-        res();
-      }, undefined, () => { this.models[n] = fallbackBox(); onProgress?.(++done / MODEL_NAMES.length); res(); });
-    })));
+    const once = n => new Promise((res, rej) => loader.load(`assets/models/${n}.glb`, res, undefined, rej));
+    await Promise.all(MODEL_NAMES.map(async n => {
+      let g = null;
+      for (let attempt = 0; attempt < 3 && !g; attempt++) {
+        try { g = await once(n); } catch { await new Promise(r => setTimeout(r, 400 * (attempt + 1))); }
+      }
+      if (g) {
+        g.scene.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+        this.models[n] = g.scene;
+      } else console.warn('model failed to load:', n);
+      onProgress?.(++done / MODEL_NAMES.length);
+    }));
+    try { await document.fonts.load('64px Shrikhand'); } catch { /* the sign falls back to a serif */ }
     this.buildStatic();
   }
 
@@ -393,6 +397,12 @@ export class World {
       if (!a.robot) animateCharacter(v.char, t + (a.x * 0.37), { moving: a.moving, carrying, working: a.working, sitting: a.sitting });
       if (a.sitting) { v.char.position.y = -0.18; v.char.position.z = -0.12; } else { v.char.position.y = 0; v.char.position.z = 0; }
       if (a.robot) v.char.position.y = a.moving ? Math.abs(Math.sin(t * 12)) * 0.03 : 0;
+      if (a.kind === 'guest') { // fade in/out at the street edge instead of popping
+        v.age = (v.age || 0) + dt;
+        const out = a.leaving ? THREE.MathUtils.clamp((a.z - (C.D + 0.9)) / 1.3, 0, 1) : 0;
+        const k = Math.min(1, v.age / 0.5) * (1 - out);
+        v.body.scale.setScalar(0.001 + 0.999 * k);
+      }
       const hk = this.itemKey(a.hold);
       if (hk !== v.heldKey) { v.heldKey = hk; v.held.clear(); if (a.hold && a.hold.id !== 'party') v.held.add(this.itemMesh(a.hold)); }
     }
@@ -463,6 +473,10 @@ export class World {
       } else if (p.state === 'eating') this.bubble(p.id, at.x, y, at.z, '😋', 'mini dim');
     }
     for (const t of g.tables) if (t.owned && !t.party && t.cash) this.bubble('cash' + t.id, t.cx, 1.6, t.cz, `💵 $${t.cash.toFixed(0)}`, 'mini ok');
+    if (g.phase === 'prep') { // what's for sale, right where it would go
+      for (const s of g.stations) if (!s.owned && s.price) this.bubble('tag' + s.id, s.x + 0.5, 1.5, s.z + 0.5, `${s.label}<br>$${s.price}`, 'tag');
+      for (const t of g.tables) if (!t.owned) this.bubble('tag' + t.id, t.cx, 1.3, t.cz, `Table for ${t.seats}<br>$${t.price}`, 'tag');
+    }
     for (const [k, b] of this.bubbles) if (!b._live) { b.remove(); this.bubbles.delete(k); }
   }
 
@@ -558,8 +572,10 @@ export class World {
 }
 
 // ------------------------------------------------------------------ helpers
-function fallbackBox() {
-  return new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), new THREE.MeshStandardMaterial({ color: 0xff00ff }));
+function fallbackBox() { // neutral stand-in if a model can't be fetched (keeps the scene readable)
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9), new THREE.MeshStandardMaterial({ color: 0xd9cbb3, roughness: 0.8 }));
+  m.position.y = 0.45; m.castShadow = m.receiveShadow = true;
+  const g = new THREE.Group(); g.add(m); return g;
 }
 
 function ghostify(obj) {

@@ -106,6 +106,7 @@ async function boot() {
   function togglePause(force) {
     if (mode !== 'play') return;
     paused = force ?? !paused;
+    if (paused) UI.renderStats(game);
     $('pause').classList.toggle('show', paused);
   }
 
@@ -155,6 +156,7 @@ async function boot() {
     if (mode !== 'play' || paused || fridgeList) return;
     const t = explicit || target;
     if (!t) return;
+    if (game.phase === 'prep') { UI.toast('Open the doors to start cooking. Shop now, cook later!'); return; }
     const r = game.interact(game.player, t);
     if (r && r.menu === 'fridge') { fridgeList = UI.openFridge(game, pickIngredient); return; }
     if (typeof r === 'string') { world.floatText(game.player.x, game.player.z, r, '#ffe1d6', true); A.sfx('error'); }
@@ -258,6 +260,7 @@ async function boot() {
     $('title').classList.remove('show'); $('hud').style.display = 'block'; mode = 'play';
     const ui = params.get('ui');
     if (ui === 'shop') { game.money = 420; openShop(params.get('tab') || 'menu'); }
+    if (ui === 'pause') { game = new Game(demoSave(), { seed: 3 }); togglePause(true); }
     if (ui === 'fridge') { game.startDay(); fridgeList = UI.openFridge(game, pickIngredient); }
     if (ui === 'summary') {
       game = new Game(demoSave(), { seed: 3 }); game.startDay();
@@ -283,7 +286,9 @@ async function boot() {
     P.input = mode === 'play' && !paused && !fridgeList ? { x: ix, z: iz } : null;
     if (P.input && (ix || iz)) P.onArrive = null;
     const modalUp = paused || fridgeList || $('shop').classList.contains('show') || $('summary').classList.contains('show');
-    if (!modalUp || game.phase === 'prep') {
+    const serviceRunning = game.phase === 'service' || game.phase === 'closing';
+    // service only runs while you're playing (the title screen freezes the day)
+    if ((!modalUp && (mode === 'play' || !serviceRunning)) || game.phase === 'prep') {
       let rem = dt * (mode === 'play' && !paused ? speed : 1);
       if (mode !== 'play') { game.player.input = null; }
       while (rem > 1e-6) { const s = Math.min(rem, 1 / 30); game.update(s); rem -= s; }
