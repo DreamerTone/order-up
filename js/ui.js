@@ -30,7 +30,8 @@ export function recipeLine(dish) {
 // ------------------------------------------------------------------ HUD
 export function updateHUD(g, opts) {
   $('day').textContent = `Day ${g.day}`;
-  $('weekday').textContent = g.dayName().slice(0, 3);
+  $('weekday').textContent = `${g.dayName().slice(0, 3)} · ${g.weather.icon}`;
+  $('weekday').title = g.weather.name;
   const rush = g.rushName();
   $('rush').style.display = rush ? '' : 'none';
   if (rush) $('rush').textContent = '🔥 ' + rush;
@@ -51,6 +52,12 @@ export function updateHUD(g, opts) {
   $('speed').style.display = g.workers.length && (g.phase === 'service' || g.phase === 'closing') ? '' : 'none';
   $('speed').style.background = opts.speed > 1 ? 'var(--mustard)' : '';
   $('prepbar').style.display = g.phase === 'prep' ? 'flex' : 'none';
+  $('heatbtn').style.display = g.lastDay?.walked > 5 && !opts.layoutMode ? '' : 'none';
+  $('heatbtn').classList.toggle('on', !!opts.showHeat);
+  for (const id of ['shopbtn', 'openbtn', 'paperbtn']) $(id).style.display = opts.layoutMode ? 'none' : '';
+  $('layoutbtn').textContent = opts.layoutMode ? '✔ Done' : '🔧 Rearrange';
+  $('resetbtn').style.display = opts.layoutMode ? '' : 'none';
+  $('layouthint').style.display = opts.layoutMode ? '' : 'none';
   $('bottom').style.display = g.phase === 'prep' ? 'none' : 'flex';
 }
 
@@ -184,10 +191,11 @@ export function openFridge(g, onPick) {
 }
 
 // ------------------------------------------------------------------ shop
-const TABS = [['menu', '🍔 Menu'], ['kitchen', '🔥 Kitchen'], ['staff', '🧑‍🍳 Staff'], ['auto', '🤖 Automation'], ['dining', '🪑 Dining room']];
+const TABS = [['menu', '🍔 Menu'], ['kitchen', '🔥 Kitchen'], ['staff', '🧑‍🍳 Staff'], ['auto', '🤖 Automation'], ['dining', '🪑 Dining room'], ['friends', '👥 Regulars']];
 
-export function renderShop(g, tab, onBuy, onFire) {
+export function renderShop(g, tab, onBuy, onFire, friendsApi) {
   $('wallet').textContent = money(Math.floor(g.money));
+  if (tab === 'friends') { renderFriends(g, onBuy, onFire, friendsApi); return; }
   $('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${id === tab ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('');
   const cards = [];
   const card = (o) => cards.push(o);
@@ -223,7 +231,7 @@ export function renderShop(g, tab, onBuy, onFire) {
       + (c.owned ? `<span class="tag2">✔ ${c.ownedText || 'Owned'}</span>` : `<button class="btn small" data-i="${i}" ${!afford || c.lock ? 'disabled' : ''}>${c.buyText || 'Buy'}</button>`) + '</div>';
   }).join('');
   $('shopitems').querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { const c = cards[+b.dataset.i]; c.fire ? onFire(c.id) : onBuy(c.kind, c.id); });
-  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => renderShop(g, b.dataset.tab, onBuy, onFire));
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => renderShop(g, b.dataset.tab, onBuy, onFire, friendsApi));
   $('shop').dataset.tab = tab;
 }
 
@@ -244,7 +252,8 @@ function stationDesc(type) {
 export function renderSummary(g, onNext) {
   const s = g.summary;
   const row = (label, v, cls = '') => `<span>${label}</span><span class="${cls}">${v}</span>`;
-  const reviews = s.reviews.length ? s.reviews.map(r => `<div class="review"><span class="s">${'★'.repeat(Math.round(r.stars))}${'☆'.repeat(5 - Math.round(r.stars))}</span> ${r.critic ? '<b>Food critic:</b> ' : ''}“${r.text}”</div>`).join('') : '<div class="review">No reviews today.</div>';
+  const shown = [...(s.friends || []), ...s.reviews.filter(r => !r.by)].slice(0, 4);
+  const reviews = shown.length ? shown.map(r => `<div class="review"><span class="s">${'★'.repeat(Math.round(r.stars))}${'☆'.repeat(5 - Math.round(r.stars))}</span> ${r.critic ? '<b>Food critic:</b> ' : ''}“${r.text}”${r.by ? ` <b class="by">— ${esc(r.by)}</b>` : ''}</div>`).join('') : '<div class="review">No reviews today.</div>';
   const best = Object.entries(s.dishes || {}).filter(([d]) => d !== 'drink').sort((a, b) => b[1] - a[1])[0];
   const advice = s.walkouts > s.served * 0.3 ? 'Lots of walk-outs: hire help or buy gear that speeds you up.'
     : s.turnedAway > 3 ? 'People saw the queue and left: more tables (or a host) would catch them.'
@@ -258,8 +267,9 @@ export function renderSummary(g, onNext) {
   </div><div><div style="font-weight:800;margin-top:10px">Reputation: <span style="color:#e0a100">${stars(g.rep)}</span> ${g.rep.toFixed(2)}</div>
   <div class="reviews">${reviews}</div>
   ${best ? `<div style="font-size:14px">🏆 Best seller: <b>${DISH_ICON[best[0]]} ${C.DISHES[best[0]].name}</b> (${best[1]})</div>` : ''}
-  ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}</div></div>
-  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn go" id="sumnext">Continue</button></div>`;
+  ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}
+  ${s.walked > 5 ? `<div style="font-size:14px;margin-top:6px">👣 You walked <b>${fmtDist(s.walked)}</b> today. Your footprints will show on the floor during prep: rearrange stations to cut the long trips.</div>` : ''}</div></div>
+  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn alt" id="postcard">📸 Postcard</button><button class="btn go" id="sumnext">Continue</button></div>`;
   $('sumnext').onclick = onNext;
   $('summary').classList.add('show');
 }
@@ -282,6 +292,69 @@ export function renderStats(g) {
     <span>Days open</span><b>${st.days}</b><span>Guests served</span><b>${st.served}</b>
     <span>Best day</span><b>$${st.bestDay}</b><span>Total takings</span><b>$${Math.round(st.totalEarned)}</b>
     <span>Staff</span><b>${g.staffList.length}</b><span>Dishes on the menu</span><b>${g.menu.length}/${C.DISH_ORDER.length}</b>
+    <span>Distance walked</span><b>${fmtDist(st.walked || 0)}</b>
     <span>Goals</span><b>${g.goalIndex}/${C.GOALS.length}${g.won ? ' 🥄' : ''}</b></div>
     ${goal ? `<div style="font-size:13px;color:var(--muted)">Next: ${goal.text}</div>` : ''}`;
+}
+
+export const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+export const fmtDist = m => m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m';
+
+// ------------------------------------------------------------------ regulars (Minecraft friends)
+function renderFriends(g, onBuy, onFire, api) {
+  $('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${id === 'friends' ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('');
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => renderShop(g, b.dataset.tab, onBuy, onFire, api));
+  $('shop').dataset.tab = 'friends';
+  const list = g.friends.map((f, i) => `<div class="item"><div class="top" style="align-items:center;gap:10px">
+      <canvas class="face" data-face="${esc(f.name)}" width="8" height="8"></canvas><span class="t" style="flex:1">${esc(f.name)}</span>
+      <button class="btn small alt" data-rm="${i}">Remove</button></div>
+      <div class="d">${f.visits ? `Visited ${f.visits} time${f.visits > 1 ? 's' : ''}.` : 'Hasn’t visited yet.'} ${f.fav ? `The usual: <b>${DISH_ICON[f.fav] || ''} ${C.DISHES[f.fav].name}</b>.` : 'Will pick a favourite on their first visit.'}</div></div>`).join('');
+  $('shopitems').innerHTML = `<div class="item" style="grid-column:1/-1;background:#fff8e6">
+      <div class="t">Invite your friends 👥</div>
+      <div class="d">Type a Minecraft Java username. They’ll drop by as regulars wearing their real skin, with a nameplate. Regulars have a usual order, wait longer for you, tip extra, and sign their reviews. Up to ${C.MAX_FRIENDS} friends; each one has a ${Math.round(C.FRIEND_VISIT_CHANCE * 100)}% chance to visit each day.</div>
+      <div class="field" style="max-width:420px"><input id="friendname" placeholder="Minecraft username" maxlength="16" autocomplete="off" spellcheck="false"><button class="btn small" id="friendadd">Invite</button></div>
+      <div id="friendmsg" class="d" style="min-height:18px"></div></div>` + list;
+  const msg = (t, err) => { $('friendmsg').textContent = t; $('friendmsg').style.color = err ? 'var(--red)' : ''; };
+  const add = async () => {
+    const name = $('friendname').value.trim();
+    msg('Looking up ' + name + '…');
+    const r = await api.add(name);
+    if (r.error) msg(r.error, true);
+    else renderFriends(g, onBuy, onFire, api), $('friendmsg') && msg(r.note || `${name} is on the guest list!`);
+  };
+  $('friendadd').onclick = add;
+  $('friendname').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') add(); };
+  $('shopitems').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { api.remove(g.friends[+b.dataset.rm].name); renderFriends(g, onBuy, onFire, api); });
+  $('shopitems').querySelectorAll('canvas.face').forEach(cv => api.drawFace(cv, cv.dataset.face));
+}
+
+// ------------------------------------------------------------------ The Daily Dish (morning newspaper)
+export function renderPaper(g) {
+  const last = g.lastDay?.summary || null;
+  const w = g.weather;
+  let headline = 'Order Up! opens its doors', story = 'A new restaurant has opened on the high street. The owner is doing everything alone: greeting, cooking, serving, washing up. Locals are curious.';
+  if (!last && g.stats.days) { headline = `Another day at Order Up!`; story = `${g.stats.served} diners fed so far. Reputation stands at ${g.rep.toFixed(1)} stars.`; }
+  if (last) {
+    const critic = last.reviews?.find(r => r.critic);
+    if (critic) { headline = `Critic gives Order Up! ${'★'.repeat(Math.round(critic.stars))}`; story = `“${critic.text}” The city’s toughest food critic dropped in unannounced yesterday.`; }
+    else if (last.served && last.revenue + last.tips >= g.stats.bestDay && g.stats.days > 1) { headline = 'Record day at Order Up!'; story = `${last.served} diners and $${Math.round(last.revenue + last.tips)} through the till: the best day yet.`; }
+    else if (last.walkouts > last.served * 0.3) { headline = 'Queues, waits and walk-outs'; story = `${last.walkouts} hungry customers gave up yesterday. “The place needs more hands,” said one.`; }
+    else { headline = `${last.served} diners fed on ${last.weekday}`; story = `Reputation now stands at ${g.rep.toFixed(1)} stars. ${last.reviews?.[0] ? `“${last.reviews[0].text}”` : ''}`; }
+  }
+  const friends = g.friends.length ? `Your regulars ${g.friends.slice(0, 4).map(f => esc(f.name)).join(', ')}${g.friends.length > 4 ? ' and friends' : ''} are in town. Some may drop by.` : 'Got friends who play Minecraft? Invite them as regulars in the shop (👥 Regulars).';
+  const goal = C.GOALS[g.goalIndex];
+  const favs = Object.entries(w.likes).filter(([d, k]) => k > 1 && g.menu.includes(d)).map(([d]) => C.DISHES[d].name);
+  const missing = Object.entries(w.likes).filter(([d, k]) => k > 1.4 && !g.menu.includes(d)).map(([d]) => C.DISHES[d].name);
+  $('papercard').innerHTML = `
+    <div class="mast"><span>Day ${g.day} · ${g.dayName()}</span><b>The Daily Dish</b><span>Price: 1 fry</span></div>
+    <h3 class="head">${esc(headline)}</h3>
+    <div class="cols">
+      <div><p>${story}</p><p class="small">${friends}</p></div>
+      <div class="wx"><div class="wxi">${w.icon}</div><b>${w.name}</b><p>${w.blurb}</p>
+        ${favs.length ? `<p class="small">Will sell well: <b>${favs.join(', ')}</b></p>` : ''}
+        ${missing.length ? `<p class="small">Not on your menu yet: ${missing.join(', ')}</p>` : ''}</div>
+    </div>
+    ${goal ? `<div class="ad"><b>WANTED:</b> ${esc(goal.text)}. Reward: $${goal.reward}.</div>` : '<div class="ad"><b>Golden Spoon holder.</b> Keep the standard high!</div>'}
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px"><button class="btn alt" id="papershop">🛒 Shop</button><button class="btn go" id="paperopen">Open the doors ▶</button></div>`;
+  $('paper').classList.add('show');
 }

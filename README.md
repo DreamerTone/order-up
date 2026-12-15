@@ -6,6 +6,13 @@ Weeks run Monday to Sunday (weekends are busier), and every day has a lunch rush
 
 Your chef can wear any Minecraft skin: type a Java username (works when hosted on a normal website such as GitHub Pages) or upload a 64x64 / 64x32 skin PNG. Classic and slim arms are both supported.
 
+Things you won't find in other cooking games:
+
+- **Footprint heatmap.** The game records every step you take during service. Next morning your trail glows on the floor, and you can **rearrange the kitchen** (swap stations within a counter row) to cut the long trips. Staff path around the new layout automatically.
+- **Your friends as regulars.** Invite Minecraft usernames in the shop (👥 Regulars). They drop by wearing their real skins with a nameplate, settle on a "usual" order, wait longer for you, tip extra, and sign their reviews.
+- **Weather and The Daily Dish.** Every morning's newspaper reports yesterday's headline and today's forecast. Rain sells soup and pasta, heatwaves sell salads and sodas, cold snaps sell hearty food, and street festivals bring crowds who want burgers and pizza. Rain, snow, bunting and confetti show up in the street.
+- **Postcards.** Save a framed snapshot of your restaurant, with the day's stats, from the end-of-day summary.
+
 ## Play
 
 Any static web server works, for example:

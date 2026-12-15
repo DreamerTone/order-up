@@ -38,6 +38,11 @@ export class Game {
     this.stats = Object.assign({ served: 0, bestDay: 0, handsOffBest: 0, days: 0, totalEarned: 0 }, s.stats || {});
     this.staffList = (s.staff || []).map(x => ({ ...x }));
     this.won = s.won || false;
+    this.layout = { ...(s.layout || {}) };
+    this.friends = (s.friends || []).map(f => ({ ...f }));
+    this.worldSeed = s.worldSeed ?? this.seed;
+    this.lastDay = s.lastSummary ? { summary: s.lastSummary, walked: 0 } : null; // footprints + summary of the last day (prep)
+    this.friendVisits = [];
     this.phase = 'prep';
     this.buildWorld();
   }
@@ -46,6 +51,8 @@ export class Game {
     return {
       v: 1, money: round2(this.money), day: this.day, rep: this.rep, owned: [...this.owned], counts: this.counts, menu: this.menu,
       goalIndex: this.goalIndex, stats: this.stats, staff: this.staffList.map(({ id, role, name, seed }) => ({ id, role, name, seed })), won: this.won,
+      layout: this.layout, friends: this.friends, worldSeed: this.worldSeed,
+      lastSummary: this.lastDay?.summary ? { ...this.lastDay.summary, dishes: undefined } : null,
     };
   }
 
@@ -56,7 +63,7 @@ export class Game {
   // ------------------------------------------------------------------ world
   buildWorld() {
     this.stations = C.STATIONS.map(d => ({
-      ...d, owned: !!d.own || this.owned.has(d.id), slots: [], cap: capFor(d.type), progress: 0, dirty: 0, clean: 0,
+      ...d, x: this.layout[d.id]?.[0] ?? d.x, z: this.layout[d.id]?.[1] ?? d.z, owned: !!d.own || this.owned.has(d.id), slots: [], cap: capFor(d.type), progress: 0, dirty: 0, clean: 0,
       running: 0, fill: 0,
     }));
     this.rack = this.station('rack');
@@ -143,7 +150,11 @@ export class Game {
     this.phase = 'service';
     this.clock = 0;
     this.spawnTimer = 3;
-    this.today = { revenue: 0, tips: 0, ingredients: 0, served: 0, walkouts: 0, ratings: [], reviews: [], playerCooked: false, turnedAway: 0, dishes: {} };
+    this.today = { revenue: 0, tips: 0, ingredients: 0, served: 0, walkouts: 0, ratings: [], reviews: [], playerCooked: false, turnedAway: 0, dishes: {},
+      heat: new Float32Array(C.W * 2 * C.D * 2), walked: 0, friends: [], weather: this.weatherId };
+    this.friendVisits = this.friends.filter(() => this.rand() < C.FRIEND_VISIT_CHANCE)
+      .map(f => ({ friend: f, at: 15 + this.rand() * (C.SERVICE_SECONDS - 90) }));
+    this.lastDay = null;
     this.emit({ type: 'sfx', name: 'open' });
     this.emit({ type: 'toast', text: `Day ${this.day} - doors open!` });
   }
@@ -159,7 +170,9 @@ export class Game {
     const avg = td.ratings.length ? td.ratings.reduce((a, b) => a + b, 0) / td.ratings.length : 0;
     this.summary = { day: this.day, revenue: td.revenue, tips: td.tips, ingredients: td.ingredients, wages, rent, net, served: td.served,
       walkouts: td.walkouts, turnedAway: td.turnedAway, avg, rep: this.rep, reviews: td.reviews.slice(-4), dishes: td.dishes,
-      weekday: this.dayName(), inRed: this.money < 0 };
+      weekday: this.dayName(), inRed: this.money < 0, walked: td.walked, friends: td.friends, weather: td.weather };
+    this.lastDay = { heat: td.heat, walked: td.walked, summary: this.summary };
+    this.stats.walked = (this.stats.walked || 0) + td.walked;
     const gross = td.revenue + td.tips;
     this.stats.bestDay = Math.max(this.stats.bestDay, Math.round(gross));
     if (!td.playerCooked) this.stats.handsOffBest = Math.max(this.stats.handsOffBest, td.served);
@@ -214,6 +227,32 @@ export class Game {
     return null;
   }
 
+  /** Swap two stations in the same row (prep only). Returns null or a reason. */
+  swapStations(idA, idB) {
+    if (this.phase !== 'prep') return 'Rearrange before opening.';
+    const a = this.station(idA), b = this.station(idB);
+    if (!a || !b || a === b) return 'Pick two different stations.';
+    const row = s => s.z === C.LAYOUT_ROWS.back && s.face !== 'east' ? 'back' : s.z === C.LAYOUT_ROWS.pass ? 'pass' : null;
+    if (!row(a) || row(a) !== row(b)) return 'Stations only swap within the same counter row.';
+    this.layout[a.id] = [b.x, b.z];
+    this.layout[b.id] = [a.x, a.z];
+    this.buildWorld();
+    this.emit({ type: 'sfx', name: 'put' });
+    return null;
+  }
+  canRearrange(s) { return !!s && s.face !== 'east' && (s.z === C.LAYOUT_ROWS.back || s.z === C.LAYOUT_ROWS.pass); }
+  resetLayout() { this.layout = {}; this.buildWorld(); }
+
+  addFriend(name) {
+    name = (name || '').trim();
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return 'Minecraft usernames are 3-16 letters, digits or _.';
+    if (this.friends.some(f => f.name.toLowerCase() === name.toLowerCase())) return `${name} is already on your guest list.`;
+    if (this.friends.length >= C.MAX_FRIENDS) return `Your guest list is full (${C.MAX_FRIENDS}).`;
+    this.friends.push({ name, fav: null, visits: 0 });
+    return null;
+  }
+  removeFriend(name) { this.friends = this.friends.filter(f => f.name !== name); }
+
   fire(staffId) {
     this.staffList = this.staffList.filter(s => s.id !== staffId);
     this.buildWorld();
@@ -246,6 +285,7 @@ export class Game {
       if (this.phase === 'service') {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) { this.spawnParty(); this.spawnTimer = this.spawnInterval() * (0.6 + this.rand() * 0.8); }
+        for (const v of this.friendVisits) if (!v.done && this.clock >= v.at) { v.done = true; this.spawnParty({ friend: v.friend }); }
         if (this.clock >= C.SERVICE_SECONDS) {
           this.phase = 'closing';
           this.emit({ type: 'toast', text: 'Closing time - finish the last tables.' });
@@ -258,11 +298,21 @@ export class Game {
     }
     this.updateStations(dt);
     this.updateParties(dt);
+    const px = this.player.x, pz = this.player.z;
     this.updateActor(this.player, dt);
+    if (this.today && (this.phase === 'service' || this.phase === 'closing')) { // footprints for the heatmap
+      const d = Math.hypot(this.player.x - px, this.player.z - pz);
+      this.today.walked += d;
+      const hx = Math.floor(this.player.x * 2), hz = Math.floor(this.player.z * 2);
+      if (hx >= 0 && hz >= 0 && hx < C.W * 2 && hz < C.D * 2) this.today.heat[hz * C.W * 2 + hx] += d > 0 ? dt * 1.5 : dt * 0.35;
+    }
     this.updatePlayerWork(dt);
     for (const w of this.workers) { this.runWorker(w, dt); this.updateActor(w, dt); }
     for (const p of this.parties) for (const gst of p.guests) this.updateActor(gst, dt);
   }
+
+  get weatherId() { return this.weatherOverride || C.weatherFor(this.worldSeed, this.day); } // override: tests/screenshots
+  get weather() { return C.WEATHER[this.weatherId]; }
 
   dayName() { return C.WEEKDAYS[(this.day - 1) % 7]; }
   /** Busy-ness right now: weekday mood x lunch/dinner rush (1 = normal). */
@@ -283,7 +333,7 @@ export class Game {
     const variety = 1 + 0.06 * (this.menu.length - 3);
     const ramp = this.day === 1 ? 1.25 : 1;
     const week = C.WEEKDAY_DEMAND[(this.day - 1) % 7];
-    return 22 * ramp / (demand * variety * week * this.rush());
+    return 22 * ramp / (demand * variety * week * this.rush() * this.weather.demand);
   }
 
   // ------------------------------------------------------------------ stations
@@ -526,26 +576,30 @@ export class Game {
   fridgeChoices() { return Object.keys(C.INGREDIENTS).filter(i => this.ingredientAvailable(i)); }
 
   // ------------------------------------------------------------------ guests
-  spawnParty() {
+  spawnParty(opts = {}) {
     const free = this.tables.filter(t => t.owned);
     const maxSeats = Math.max(...free.map(t => t.seats));
     const queue = this.parties.filter(p => p.state === 'arriving' || p.state === 'waiting').length;
-    if (queue >= 4) { if (this.today) this.today.turnedAway++; return; }
+    const friend = opts.friend || null;
+    if (queue >= 4 && !friend) { if (this.today) this.today.turnedAway++; return null; } // friends always queue up
     const r = this.rand();
-    let size = r < 0.35 ? 1 : r < 0.75 ? 2 : r < 0.9 ? 3 : 4;
+    let size = friend ? (r < 0.6 ? 1 : 2) : r < 0.35 ? 1 : r < 0.75 ? 2 : r < 0.9 ? 3 : 4;
     size = Math.min(size, maxSeats);
-    const critic = this.rep >= 4.3 && this.rand() < 0.08;
-    const p = { id: uid('p'), size, guests: [], state: 'arriving', table: null, order: null, patience: 0, maxPatience: 1, scores: [], claim: null, critic };
+    const critic = !friend && this.rep >= 4.3 && this.rand() < 0.08;
+    const p = { id: uid('p'), size, guests: [], state: 'arriving', table: null, order: null, patience: 0, maxPatience: 1, scores: [], claim: null, critic, friend };
     for (let i = 0; i < size; i++) {
       const g = makeActor(uid('g'), 'guest', C.DOOR.x + 0.5 + (i % 2) * 0.4 - 0.2, C.D + 1.6 + i * 0.5);
       g.seed = Math.floor(this.rand() * 1e6);
       g.critic = critic && i === 0;
+      g.friend = friend && i === 0 ? friend.name : null;
       g.speed = 2.2;
       p.guests.push(g);
     }
     this.parties.push(p);
     this.emit({ type: 'sfx', name: 'door' });
+    if (friend) this.emit({ type: 'toast', text: `👋 ${friend.name} just walked in!` });
     this.queueTargets();
+    return p;
   }
 
   queueTargets() {
@@ -568,7 +622,7 @@ export class Game {
     if (p.patience && p.maxPatience && (p.state === 'waiting' || p.state === 'ready' || p.state === 'food')) p.scores.push(Math.max(0, p.patience / p.maxPatience));
     p.state = state;
     if (state === 'waiting' || state === 'ready' || state === 'food') {
-      p.maxPatience = this.patienceFor(state) + (state === 'food' ? 8 * p.size : 0);
+      p.maxPatience = (this.patienceFor(state) + (state === 'food' ? 8 * p.size : 0)) * (p.friend ? 1.25 : 1);
       p.patience = p.maxPatience;
     } else { p.patience = 0; }
     p.timer = 0;
@@ -626,9 +680,16 @@ export class Game {
     p.order = [];
     for (let i = 0; i < p.size; i++) {
       // newer, pricier dishes are a bit more popular
-      const weights = dishes.map((d, k) => 1 + k * 0.35);
-      p.order.push({ dish: pickWeighted(this.rand, dishes, weights), done: false, claim: null, seat: i });
-      if (this.menu.includes('drink') && this.rand() < 0.45) p.order.push({ dish: 'drink', done: false, claim: null, seat: i });
+      const likes = this.weather.likes;
+      const weights = dishes.map((d, k) => (1 + k * 0.35) * (likes[d] ?? 1));
+      let dish = pickWeighted(this.rand, dishes, weights);
+      if (i === 0 && p.friend) { // regulars have a usual
+        const f = p.friend;
+        if (!f.fav || !this.menu.includes(f.fav)) f.fav = dish;
+        else if (this.rand() < 0.8) dish = f.fav;
+      }
+      p.order.push({ dish, done: false, claim: null, seat: i });
+      if (this.menu.includes('drink') && this.rand() < this.weather.drink) p.order.push({ dish: 'drink', done: false, claim: null, seat: i });
     }
   }
 
@@ -725,6 +786,12 @@ export class Game {
     this.stats.served += p.size;
     this.emit({ type: 'float', x: t.cx, z: t.cz, text: '★'.repeat(Math.round(stars)), color: '#ffd166' });
     if (p.critic) this.emit({ type: 'toast', text: `The food critic gave you ${stars.toFixed(1)} stars!` });
+    if (p.friend) {
+      const bonus = subtotal * 0.25; // friends tip extra
+      t.cash = round2(t.cash + bonus);
+      this.today.tips += bonus;
+      p.friend.visits = (p.friend.visits || 0) + 1;
+    }
     this.partyLeaves(p, stars);
   }
 
@@ -743,8 +810,11 @@ export class Game {
       this.rep = Math.max(1, Math.min(5, this.rep * (1 - weight) + stars * weight));
       if (this.today) {
         this.today.ratings.push(stars);
-        const pool = noTable ? C.REVIEWS_NO_TABLE : C.REVIEWS[Math.max(1, Math.min(5, Math.round(stars)))];
-        this.today.reviews.push({ stars, text: pool[Math.floor(this.rand() * pool.length)], critic: p.critic });
+        const n = Math.max(1, Math.min(5, Math.round(stars)));
+        const pool = p.friend ? C.FRIEND_REVIEWS[n] : noTable ? C.REVIEWS_NO_TABLE : C.REVIEWS[n];
+        const review = { stars, text: pool[Math.floor(this.rand() * pool.length)], critic: p.critic, by: p.friend?.name };
+        this.today.reviews.push(review);
+        if (p.friend) this.today.friends.push(review);
       }
     }
     if (t) {

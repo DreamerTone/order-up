@@ -39,8 +39,44 @@ async function boot() {
   let game = new Game(loadSave());
   let mode = 'title';
   let paused = false, speed = 1, recipesOpen = false, fridgeList = null, target = null;
+  let layoutMode = false;
   let skinCanvas = await loadSkin();
   world.setPlayerSkin(skinCanvas);
+
+  // ---------------------------------------------------------------- regulars: friends' skins live in localStorage, keyed by name
+  const FRIEND_KEY = n => 'orderup-friend-v1:' + n.toLowerCase();
+  async function loadFriendSkins() {
+    for (const f of game.friends) {
+      const url = store.get(FRIEND_KEY(f.name));
+      if (!url) continue;
+      try { world.friendSkins.set(f.name.toLowerCase(), canvasFromImage(await imageFrom(url))); } catch { }
+    }
+  }
+  const friendsApi = {
+    async add(name) {
+      const err = game.addFriend(name);
+      if (err) return { error: err };
+      name = name.trim();
+      let note = null;
+      try {
+        const c = await skinFromUsername(name);
+        world.friendSkins.set(name.toLowerCase(), c);
+        store.set(FRIEND_KEY(name), c.toDataURL('image/png'));
+      } catch (e) { note = `${name} is on the list, but their skin couldn't be fetched (${e.message}) so they'll wear a random outfit.`; }
+      persist();
+      A.sfx('buy');
+      return { note };
+    },
+    remove(name) { game.removeFriend(name); store.del(FRIEND_KEY(name)); world.friendSkins.delete(name.toLowerCase()); persist(); },
+    drawFace(cv, name) { // 8x8 face (+ hat layer) from the skin
+      const skin = world.friendSkins.get(name.toLowerCase());
+      const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
+      if (!skin) { x.fillStyle = '#c9b48f'; x.fillRect(0, 0, 8, 8); x.fillStyle = '#2a1f1a'; x.fillRect(2, 3, 1, 1); x.fillRect(5, 3, 1, 1); return; }
+      x.drawImage(skin, 8, 8, 8, 8, 0, 0, 8, 8);
+      x.drawImage(skin, 40, 8, 8, 8, 0, 0, 8, 8);
+    },
+  };
+  await loadFriendSkins();
   window.__game = () => game; window.__world = world;
 
   // ---------------------------------------------------------------- skin preview (title screen)
@@ -80,7 +116,7 @@ async function boot() {
     if (mode === 'paused-title') { mode = 'play'; paused = false; return; }
     mode = 'play';
     UI.renderRecipes(game);
-    if (game.phase === 'prep' && game.day === 1 && !game.stats.days) UI.toast('Welcome! Press <b>Open the doors</b> when you\'re ready.');
+    if (game.phase === 'prep') showPaper();
   };
   $('newbtn').onclick = () => {
     if (!confirm('Start a brand-new restaurant? Your current one will be lost.')) return;
@@ -89,8 +125,30 @@ async function boot() {
     refreshTitle();
     $('playbtn').click();
   };
-  $('openbtn').onclick = () => { A.initAudio(); game.startDay(); UI.renderRecipes(game); speed = 1; };
+  $('openbtn').onclick = () => { A.initAudio(); setLayoutMode(false); world.showHeat = false; $('paper').classList.remove('show'); game.startDay(); UI.renderRecipes(game); speed = 1; };
   $('shopbtn').onclick = () => openShop('menu');
+  $('paperbtn').onclick = () => showPaper();
+  $('heatbtn').onclick = () => { world.showHeat = !world.showHeat; A.sfx('click'); };
+  $('layoutbtn').onclick = () => { setLayoutMode(!layoutMode); A.sfx('click'); };
+  $('resetbtn').onclick = () => { game.resetLayout(); world.layoutSel = null; persist(); A.sfx('put'); };
+  function setLayoutMode(on) {
+    if (layoutMode && !on) persist();
+    layoutMode = on; world.layoutMode = on; world.layoutSel = null;
+    if (on) world.showHeat = !!game.lastDay; // see your trail while you rearrange
+  }
+  function layoutPick(s) {
+    if (!s || !game.canRearrange(s)) { UI.toast('Only counter-row stations can move. Pick one with ⇄.'); A.sfx('error'); return; }
+    if (!world.layoutSel) { world.layoutSel = s.id; A.sfx('pick'); return; }
+    if (world.layoutSel === s.id) { world.layoutSel = null; return; }
+    const err = game.swapStations(world.layoutSel, s.id);
+    if (err) { UI.toast(err); A.sfx('error'); }
+    world.layoutSel = null;
+  }
+  function showPaper() {
+    UI.renderPaper(game);
+    $('papershop').onclick = () => { $('paper').classList.remove('show'); openShop('menu'); };
+    $('paperopen').onclick = () => $('openbtn').click();
+  }
   $('bookbtn').onclick = () => { recipesOpen = !recipesOpen; $('recipes').style.display = recipesOpen ? 'block' : 'none'; UI.renderRecipes(game); };
   $('speed').onclick = () => { speed = speed > 1 ? 1 : 3; A.sfx('click'); };
   $('pausebtn').onclick = () => togglePause();
@@ -112,20 +170,20 @@ async function boot() {
 
   function openShop(tab) {
     if (game.phase !== 'prep') return;
-    UI.renderShop(game, tab, onBuy, onFire);
+    UI.renderShop(game, tab, onBuy, onFire, friendsApi);
     $('shop').classList.add('show');
   }
   function onBuy(kind, id) {
     const err = game.buy(kind, id);
     if (err) { UI.toast(err); A.sfx('error'); }
     else { persist(); UI.renderRecipes(game); }
-    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire);
+    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire, friendsApi);
   }
   function onFire(id) {
     const s = game.staffList.find(x => x.id === id);
     if (!s || !confirm(`Let ${s.name} go?`)) return;
     game.fire(id); persist();
-    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire);
+    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire, friendsApi);
   }
   function persist() { store.set(SAVE_KEY, JSON.stringify(game.save())); }
 
@@ -136,6 +194,7 @@ async function boot() {
     if (e.target.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
     if (fridgeList && /^[1-9]$/.test(k)) { const ing = fridgeList[+k - 1]; if (ing) pickIngredient(ing); return; }
+    if (k === 'escape' && layoutMode && !document.querySelector('.modal.show')) { setLayoutMode(false); return; }
     if (k === 'escape') {
       const open = [...document.querySelectorAll('.modal.show')].filter(m => m.id !== 'title');
       if (open.length) { open.forEach(m => m.classList.remove('show')); fridgeList = null; paused = false; return; }
@@ -156,7 +215,10 @@ async function boot() {
     if (mode !== 'play' || paused || fridgeList) return;
     const t = explicit || target;
     if (!t) return;
-    if (game.phase === 'prep') { UI.toast('Open the doors to start cooking. Shop now, cook later!'); return; }
+    if (game.phase === 'prep') {
+      if (layoutMode && !t.kind && !t.cells) { layoutPick(t); return; }
+      UI.toast('Open the doors to start cooking. Shop now, cook later! (Or 🔧 Rearrange your kitchen.)'); return;
+    }
     const r = game.interact(game.player, t);
     if (r && r.menu === 'fridge') { fridgeList = UI.openFridge(game, pickIngredient); return; }
     if (typeof r === 'string') { world.floatText(game.player.x, game.player.z, r, '#ffe1d6', true); A.sfx('error'); }
@@ -174,6 +236,7 @@ async function boot() {
     if (mode !== 'play' || paused || fridgeList) return;
     const hits = world.pick(e.clientX, e.clientY);
     const t = pickTarget(hits);
+    if (layoutMode) { if (t && !t.kind && !t.cells) layoutPick(t); return; }
     const P = game.player;
     if (t) {
       if (reachable(P, t)) { act(t); return; }
@@ -239,7 +302,18 @@ async function boot() {
         A.sfx('close');
         speed = 1;
         persist();
-        UI.renderSummary(game, () => { $('summary').classList.remove('show'); game.phase = 'prep'; game.buildWorld(); persist(); openShop('menu'); });
+        UI.renderSummary(game, () => {
+          $('summary').classList.remove('show'); game.phase = 'prep'; game.buildWorld(); persist();
+          world.showHeat = (game.lastDay?.walked || 0) > 5;
+          showPaper();
+        });
+        $('postcard').onclick = () => {
+          const s = game.summary;
+          const url = world.postcard('Order Up!', [`Day ${s.day} · ${s.weekday} · ${C.WEATHER[s.weather]?.icon || ''} ${C.WEATHER[s.weather]?.name || ''}`,
+            `${s.served} guests served · $${Math.round(s.revenue + s.tips)} taken · ${game.rep.toFixed(1)}★ reputation`]);
+          const a = document.createElement('a'); a.href = url; a.download = `order-up-day-${s.day}.png`; a.click();
+          A.sfx('cash');
+        };
       }
     }
     game.events.length = 0;
@@ -260,6 +334,30 @@ async function boot() {
     $('title').classList.remove('show'); $('hud').style.display = 'block'; mode = 'play';
     const ui = params.get('ui');
     if (ui === 'shop') { game.money = 420; openShop(params.get('tab') || 'menu'); }
+    if (ui === 'paper') { game = new Game({ ...demoSave(), day: 12, friends: [{ name: 'Notch', fav: 'burger', visits: 3 }, { name: 'jeb_', fav: null, visits: 0 }] }, { seed: 3 }); showPaper(); }
+    if (ui === 'friends') { game = new Game({ ...demoSave(), friends: [{ name: 'Notch', fav: 'burger', visits: 3 }] }, { seed: 3 }); openShop('friends'); }
+    if (ui === 'layout') {
+      game = new Game(demoSave(), { seed: 3 }); game.startDay();
+      const P = game.player; let t = 0; // fake a day of walking for the heatmap
+      while (game.phase !== 'summary') { const k = Math.floor(t / 4) % 4; P.input = [{ x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }, { x: 0, z: -1 }][k]; game.update(1 / 30); t += 1 / 30; }
+      game.events.length = 0; game.phase = 'prep'; game.buildWorld(); setLayoutMode(true); world.layoutSel = 'grill1';
+    }
+    if (ui === 'friendvisit') {
+      game = new Game({ ...demoSave(), friends: [{ name: 'Notch', fav: 'burger', visits: 2 }] }, { seed: 3 });
+      try { world.friendSkins.set('notch', await skinFromUsername('Notch')); } catch (e) { UI.toast('skin fetch failed: ' + e.message); }
+      game.startDay(); game.spawnParty({ friend: game.friends[0] });
+      for (let i = 0; i < 30 * 14; i++) game.update(1 / 30); game.events.length = 0;
+    }
+    if (ui === 'postcard') {
+      game = new Game(demoSave(), { seed: 3 }); game.startDay();
+      for (let i = 0; i < 30 * 40; i++) game.update(1 / 30); game.events.length = 0;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const img = new Image(); img.src = world.postcard('Order Up!', ['Day 9 · Tuesday · ☀️ Sunny', '33 guests served · $387 taken · 4.2★ reputation']);
+        img.style.cssText = 'position:fixed;inset:20px;width:calc(100% - 40px);z-index:99;object-fit:contain;background:#222';
+        document.body.append(img);
+      }));
+    }
+    if (ui.startsWith('weather')) { game = new Game({ ...demoSave(), day: +(ui.split('-')[1] || 2), worldSeed: 1 }, { seed: 3 }); game.startDay(); for (let i = 0; i < 900; i++) game.update(1 / 30); game.events.length = 0; }
     if (ui === 'pause') { game = new Game(demoSave(), { seed: 3 }); togglePause(true); }
     if (ui === 'fridge') { game.startDay(); fridgeList = UI.openFridge(game, pickIngredient); }
     if (ui === 'summary') {
@@ -296,8 +394,9 @@ async function boot() {
     handleEvents();
     target = mode === 'play' && !P.path ? game.targetNear(P) : null;
     UI.setHint(target ? UI.hintFor(game, target) : null);
+    if (layoutMode) target = target && game.canRearrange(target) ? target : null;
     world.render(game, time, dt, target);
-    if (mode === 'play') { UI.updateHUD(game, { speed }); UI.updateTips(game); }
+    if (mode === 'play') { UI.updateHUD(game, { speed, layoutMode, showHeat: world.showHeat }); UI.updateTips(game); }
     if ($('title').classList.contains('show')) prev.render(time);
     requestAnimationFrame(frame);
   }
@@ -307,6 +406,10 @@ async function boot() {
 
 function loadSave() {
   try { const s = JSON.parse(store.get(SAVE_KEY) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
+}
+
+function imageFrom(url) {
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
 }
 
 async function loadSkin() {

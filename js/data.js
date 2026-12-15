@@ -205,3 +205,36 @@ export const REVIEWS = {
 export const REVIEWS_NO_TABLE = ['Couldn’t even get a table.', 'Packed! We’ll try another night.', 'The queue was out the door.'];
 
 export const FIRST_NAMES = ['Ava', 'Ben', 'Cleo', 'Dev', 'Eli', 'Fern', 'Gus', 'Hana', 'Ivo', 'June', 'Kai', 'Lou', 'Mina', 'Noor', 'Otis', 'Pia', 'Quin', 'Rosa', 'Sol', 'Theo', 'Uma', 'Vic', 'Wren', 'Yuki', 'Zed'];
+
+// ------------------------------------------------------------------ weather & events
+// demand multiplies guest arrivals; likes multiply how often a dish is ordered; drink = chance each guest adds a soda.
+export const WEATHER = {
+  sunny:    { name: 'Sunny', icon: '☀️', demand: 1.0, drink: 0.45, likes: {}, blurb: 'Clear skies. A normal day out there.' },
+  rain:     { name: 'Rain', icon: '🌧️', demand: 0.85, drink: 0.3, likes: { soup: 3, pasta: 1.8, fishchips: 1.4, salad: 0.5 }, blurb: 'Rain all day: fewer people out, and the ones who come in want something warm. Soup and pasta will fly.' },
+  heat:     { name: 'Heatwave', icon: '🥵', demand: 1.1, drink: 0.8, likes: { salad: 2.6, soup: 0.25, steak: 0.7 }, blurb: 'Scorcher! Everyone wants a cold soda and a salad. Nobody wants hot soup.' },
+  cold:     { name: 'Cold snap', icon: '❄️', demand: 0.9, drink: 0.25, likes: { soup: 2.6, steak: 1.6, pasta: 1.5, salad: 0.4 }, blurb: 'Freezing out. Hearty food sells: soup, steak, pasta.' },
+  festival: { name: 'Street festival', icon: '🎉', demand: 1.5, drink: 0.6, likes: { burger: 1.5, combo: 1.6, pizza: 1.6, fries: 1.4 }, blurb: 'The street festival is on! Expect crowds who want burgers, fries and pizza. Fast food wins today.' },
+};
+/** Deterministic weather for a given save + day (day 1 is always sunny; festivals from day 4). */
+export function weatherFor(worldSeed, day) {
+  if (day <= 1) return 'sunny';
+  let h = (worldSeed ^ Math.imul(day, 2654435761)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0; h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0; h = (h ^ (h >>> 16)) >>> 0;
+  const r = h / 4294967296;
+  if (day >= 4 && r < 0.1) return 'festival';
+  return r < 0.5 ? 'sunny' : r < 0.68 ? 'rain' : r < 0.84 ? 'heat' : 'cold';
+}
+
+// ------------------------------------------------------------------ friends (Minecraft usernames who drop by as regulars)
+export const MAX_FRIENDS = 8;
+export const FRIEND_VISIT_CHANCE = 0.4;
+export const FRIEND_REVIEWS = {
+  5: ['The usual, perfect as always.', 'Best spot in town, and I know the chef!', 'Came for the food, stayed for the vibes.'],
+  4: ['Good stuff. Bit of a wait but worth it.', 'Solid as ever.'],
+  3: ['It was fine. The chef looked stressed.', 'Okay today. Not your best.'],
+  2: ['Waited ages for my food...', 'Are you okay in there?'],
+  1: ['Left hungry. Rough day, chef?', 'Couldn’t even get served.'],
+};
+
+// station rows that can be rearranged in prep (stations only swap within their own row)
+export const LAYOUT_ROWS = { back: 0, pass: 3 };

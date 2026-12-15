@@ -46,7 +46,13 @@ export class World {
     this.raycaster = new THREE.Raycaster();
     this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.playerSkin = null;
+    this.friendSkins = new Map();   // lower-case username -> skin canvas
     this.layoutKey = '';
+    this.showHeat = false;
+    this.heatKey = null;
+    this.layoutMode = false;
+    this.layoutSel = null;
+    this.weatherKey = '';
   }
 
   async load(onProgress) {
@@ -76,8 +82,10 @@ export class World {
   // ------------------------------------------------------------------ static scene
   buildStatic() {
     const s = this.scene;
-    s.add(new THREE.HemisphereLight(0xfff1dc, 0x4a3426, 1.25));
+    this.hemi = new THREE.HemisphereLight(0xfff1dc, 0x4a3426, 1.25);
+    s.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffe2b8, 2.3);
+    this.sun = sun;
     sun.position.set(C.W / 2 - 6, 16, C.D / 2 + 9);
     sun.target.position.set(C.W / 2, 0, C.D / 2);
     sun.castShadow = true;
@@ -99,10 +107,12 @@ export class World {
     dining.material.map.repeat.set(C.W / 4, (C.D - 4) / 4);
     dining.rotation.x = -Math.PI / 2; dining.position.set(C.W / 2, 0, 4 + (C.D - 4) / 2); dining.receiveShadow = true;
     const street = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.95 }));
+    this.streetMat = street.material;
     street.rotation.x = -Math.PI / 2; street.position.set(C.W / 2, -0.02, C.D + 15); street.receiveShadow = true;
     const curb = new THREE.Mesh(new THREE.BoxGeometry(60, 0.12, 0.3), new THREE.MeshStandardMaterial({ color: 0xbdb8ae }));
     curb.position.set(C.W / 2, 0.04, C.D + 4.2);
     const road = new THREE.Mesh(new THREE.PlaneGeometry(60, 8), new THREE.MeshStandardMaterial({ color: 0x3b3d42, roughness: 0.9 }));
+    this.roadMat = road.material;
     road.rotation.x = -Math.PI / 2; road.position.set(C.W / 2, -0.01, C.D + 8.5); road.receiveShadow = true;
     s.add(kitchen, dining, street, curb, road);
     for (let i = 0; i < 9; i++) { // road dashes
@@ -190,7 +200,7 @@ export class World {
 
   // ------------------------------------------------------------------ per-layout pieces (stations, tables, decor)
   syncLayout(g) {
-    const key = g.stations.map(s => s.owned ? 1 : 0).join('') + g.tables.map(t => t.owned ? 1 : 0).join('') + [...g.owned].sort().join(',');
+    const key = g.stations.map(s => (s.owned ? 1 : 0) + ':' + s.x + ',' + s.z).join('') + g.tables.map(t => t.owned ? 1 : 0).join('') + [...g.owned].sort().join(',');
     if (key === this.layoutKey) return;
     this.layoutKey = key;
     for (const v of this.stationViews.values()) this.dyn.remove(v.root);
@@ -364,6 +374,7 @@ export class World {
     if (a.kind === 'player') char = buildCharacter(this.playerSkin || paintSkin(4242, 'chef', '#d6452f', { skin: '#e8b894', hair: '#4a2f1d' }), { toque: true });
     else if (a.robot) { char = this.model('robot'); char.scale.setScalar(1.05); }
     else if (a.kind === 'worker') char = buildCharacter(paintSkin(a.seed || 7, a.role === 'cook' ? 'chef' : a.role, C.STAFF[a.role]?.color), { toque: a.role === 'cook', slim: (a.seed || 0) % 2 === 0 });
+    else if (a.friend) char = buildCharacter(this.friendSkins.get(a.friend.toLowerCase()) || paintSkin(hashName(a.friend), 'guest'));
     else char = buildCharacter(paintSkin(a.seed, a.critic ? 'critic' : 'guest'), { slim: a.seed % 3 === 0 });
     if (a.robot) char.rotation.y = -Math.PI / 2; // model faces +X
     const body = new THREE.Group(); body.add(char);
@@ -473,7 +484,13 @@ export class World {
       } else if (p.state === 'eating') this.bubble(p.id, at.x, y, at.z, '😋', 'mini dim');
     }
     for (const t of g.tables) if (t.owned && !t.party && t.cash) this.bubble('cash' + t.id, t.cx, 1.6, t.cz, `💵 $${t.cash.toFixed(0)}`, 'mini ok');
-    if (g.phase === 'prep') { // what's for sale, right where it would go
+    for (const p of g.parties) for (const gu of p.guests) if (gu.friend) {
+      const sit = gu.sitting && gu.seat;
+      this.bubble('nm' + gu.id, sit ? gu.seat.x + 0.5 : gu.x, sit ? 1.75 : 2.08, sit ? gu.seat.z + 0.5 : gu.z, gu.friend, 'name');
+    }
+    if (g.phase === 'prep' && this.layoutMode) {
+      for (const s of g.stations) if (g.canRearrange(s)) this.bubble('lay' + s.id, s.x + 0.5, (TOP[s.type] ?? 0.93) + 0.45, s.z + 0.5, s.id === this.layoutSel ? '✋' : '⇄', s.id === this.layoutSel ? 'mini call' : 'mini');
+    } else if (g.phase === 'prep') { // what's for sale, right where it would go
       for (const s of g.stations) if (!s.owned && s.price) this.bubble('tag' + s.id, s.x + 0.5, 1.5, s.z + 0.5, `${s.label}<br>$${s.price}`, 'tag');
       for (const t of g.tables) if (!t.owned) this.bubble('tag' + t.id, t.cx, 1.3, t.cz, `Table for ${t.seats}<br>$${t.price}`, 'tag');
     }
@@ -539,7 +556,11 @@ export class World {
     this.syncBubbles(g);
     this.steam(g, dt);
     this.updateFx(dt);
+    this.syncWeather(g, dt);
+    this.syncHeat(g);
     // interaction marker
+    if (this.layoutMode && this.layoutSel) target = g.station(this.layoutSel);
+    this.ring.material.color.set(this.layoutMode ? 0x8ecae6 : 0xffd166);
     if (target) {
       const x = target.kind === 'party' ? target.party.guests[0].x : target.cx ?? target.x + 0.5;
       const z = target.kind === 'party' ? target.party.guests[0].z : target.cz ?? target.z + 0.5;
@@ -554,6 +575,111 @@ export class World {
       this.moveMark.visible = true; this.moveMark.position.set(last.x, 0.02, last.z);
     } else this.moveMark.visible = false;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  // ------------------------------------------------------------------ footprint heatmap (last day's player trail)
+  syncHeat(g) {
+    const data = this.showHeat && g.phase === 'prep' ? g.lastDay?.heat : null;
+    if (!data) { if (this.heatMesh) this.heatMesh.visible = false; return; }
+    if (this.heatKey !== data) {
+      this.heatKey = data;
+      const W2 = C.W * 2, D2 = C.D * 2, S = 16;
+      const c = document.createElement('canvas'); c.width = W2 * S; c.height = D2 * S;
+      const x = c.getContext('2d');
+      const sorted = [...data].filter(v => v > 0).sort((a, b) => a - b);
+      const top = sorted[Math.floor(sorted.length * 0.95)] || 1;
+      for (let j = 0; j < D2; j++) for (let i = 0; i < W2; i++) {
+        const v = Math.min(1, data[j * W2 + i] / top);
+        if (v <= 0.02) continue;
+        const cx = (i + 0.5) * S, cy = (j + 0.5) * S, r = S * 1.6;
+        const gr = x.createRadialGradient(cx, cy, 0, cx, cy, r);
+        const col = v > 0.66 ? '239,71,111' : v > 0.33 ? '255,159,28' : '255,209,102';
+        gr.addColorStop(0, `rgba(${col},${0.25 + 0.5 * v})`); gr.addColorStop(1, `rgba(${col},0)`);
+        x.fillStyle = gr; x.fillRect(cx - r, cy - r, r * 2, r * 2);
+      }
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      if (!this.heatMesh) {
+        this.heatMesh = new THREE.Mesh(new THREE.PlaneGeometry(C.W, C.D), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }));
+        this.heatMesh.rotation.x = -Math.PI / 2; this.heatMesh.position.set(C.W / 2, 0.025, C.D / 2); this.heatMesh.renderOrder = 2;
+        this.scene.add(this.heatMesh);
+      }
+      this.heatMesh.material.map?.dispose();
+      this.heatMesh.material.map = tex; this.heatMesh.material.needsUpdate = true;
+    }
+    this.heatMesh.visible = true;
+  }
+
+  // ------------------------------------------------------------------ weather in the street
+  syncWeather(g, dt) {
+    const id = g.weatherId;
+    if (id !== this.weatherKey) {
+      this.weatherKey = id;
+      if (this.wx) { this.scene.remove(this.wx); this.wx.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.(); }); }
+      this.wx = new THREE.Group(); this.scene.add(this.wx);
+      const mood = { sunny: [1.25, 2.3, 0xffe2b8, 0x2a1f1a, 0x8d8a84, 1.05], rain: [0.95, 1.1, 0xc9d6e8, 0x1d2228, 0x6f737a, 0.95],
+        heat: [1.35, 2.8, 0xffc98a, 0x33201a, 0xa39a88, 1.12], cold: [1.1, 1.6, 0xdce8ff, 0x232a33, 0xdfe6ee, 1.0], festival: [1.3, 2.4, 0xffd9a8, 0x2a1f1a, 0x8d8a84, 1.08] }[id];
+      this.hemi.intensity = mood[0]; this.sun.intensity = mood[1]; this.sun.color.set(mood[2]);
+      this.scene.background.set(mood[3]); this.streetMat.color.set(mood[4]); this.renderer.toneMappingExposure = mood[5];
+      this.roadMat.color.set(id === 'cold' ? 0xb9c1cb : id === 'rain' ? 0x2a2c31 : 0x3b3d42);
+      this.roadMat.roughness = id === 'rain' ? 0.35 : 0.9; this.roadMat.metalness = id === 'rain' ? 0.3 : 0;
+      this.precip = null;
+      if (id === 'rain' || id === 'cold' || id === 'festival') {
+        const n = id === 'rain' ? 900 : id === 'cold' ? 500 : 260;
+        const pos = new Float32Array(n * (id === 'rain' ? 6 : 3)), vel = [];
+        const spot = () => { // anywhere outside the building
+          for (;;) { const x = -10 + Math.random() * 36, z = -3 + Math.random() * (C.D + 17); if (x < -0.4 || x > C.W + 0.4 || z > C.D + 0.4) return [x, z]; }
+        };
+        for (let i = 0; i < n; i++) {
+          const [x, z] = spot(), y = Math.random() * 9;
+          if (id === 'rain') pos.set([x, y, z, x + 0.05, y + 0.45, z], i * 6); else pos.set([x, y, z], i * 3);
+          vel.push(id === 'rain' ? 14 : id === 'cold' ? 1.1 + Math.random() * 0.6 : 1.4 + Math.random());
+        }
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        let obj;
+        if (id === 'rain') obj = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xaecbe8, transparent: true, opacity: 0.55 }));
+        else if (id === 'cold') obj = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.9 }));
+        else {
+          const cols = new Float32Array(n * 3); const pal = [[1, 0.82, 0.4], [0.94, 0.28, 0.44], [0.56, 0.79, 0.9], [0.48, 0.83, 0.54]];
+          for (let i = 0; i < n; i++) cols.set(pal[i % 4], i * 3);
+          geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+          obj = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.12, vertexColors: true }));
+        }
+        this.wx.add(obj);
+        this.precip = { obj, vel, rain: id === 'rain', stride: id === 'rain' ? 6 : 3 };
+      }
+      if (id === 'festival') this.wx.add(bunting());
+    }
+    if (this.precip) {
+      const a = this.precip.obj.geometry.attributes.position, arr = a.array, st = this.precip.stride;
+      for (let i = 0; i < this.precip.vel.length; i++) {
+        const o = i * st, v = this.precip.vel[i] * dt;
+        arr[o + 1] -= v; if (st === 6) arr[o + 4] -= v; else arr[o] += Math.sin((arr[o + 1] + i) * 1.7) * dt * 0.3;
+        if (arr[o + 1] < 0) { arr[o + 1] += 9; if (st === 6) arr[o + 4] += 9; }
+      }
+      a.needsUpdate = true;
+    }
+  }
+
+  // ------------------------------------------------------------------ postcard
+  /** Renders a framed snapshot of the restaurant with a caption; returns a PNG data URL. */
+  postcard(title, lines) {
+    const src = this.renderer.domElement;
+    const W = 1400, H = Math.round(W * src.height / src.width) + 220;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff4dc'; x.fillRect(0, 0, W, H);
+    const imgH = H - 220;
+    x.drawImage(src, 40, 40, W - 80, imgH - 40);
+    x.strokeStyle = '#7a1f2b'; x.lineWidth = 6; x.strokeRect(40, 40, W - 80, imgH - 40);
+    x.fillStyle = '#7a1f2b'; x.font = '68px Shrikhand, Georgia, serif'; x.textBaseline = 'top';
+    x.fillText(title, 48, imgH + 26);
+    x.fillStyle = '#2a1f1a'; x.font = '500 30px Rubik, sans-serif';
+    lines.forEach((l, i) => x.fillText(l, 52, imgH + 112 + i * 40));
+    x.save(); x.translate(W - 200, imgH + 100); x.rotate(-0.12);
+    x.strokeStyle = '#c0533a'; x.lineWidth = 5; x.beginPath(); x.arc(0, 0, 78, 0, Math.PI * 2); x.stroke();
+    x.fillStyle = '#c0533a'; x.font = '26px Shrikhand, Georgia, serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('ORDER', 0, -16); x.fillText('UP!', 0, 18); x.restore();
+    return c.toDataURL('image/png');
   }
 
   /** Screen point -> floor point (metres). */
@@ -673,6 +799,26 @@ function matTexture() {
 }
 
 function roundRect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+
+function hashName(n) { let h = 7; for (const ch of n.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h % 100000; }
+
+function bunting() { // festival flags strung across the front of the restaurant
+  const g = new THREE.Group();
+  const cols = [0xef476f, 0xffd166, 0x06d6a0, 0x118ab2, 0xf78c6b];
+  const z = C.D + 1.4, y0 = 2.6;
+  const pts = [];
+  for (let i = 0; i <= 40; i++) { const x = -3 + i * (C.W + 6) / 40; pts.push(new THREE.Vector3(x, y0 - Math.sin(i / 40 * Math.PI * 3) ** 2 * 0.35, z)); }
+  g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x333333 })));
+  for (let i = 0; i < 40; i += 1) {
+    const p = pts[i];
+    const tri = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-0.18, 0, 0), new THREE.Vector3(0.18, 0, 0), new THREE.Vector3(0, -0.4, 0)]),
+      new THREE.MeshBasicMaterial({ color: cols[i % cols.length], side: THREE.DoubleSide }));
+    tri.position.copy(p);
+    g.add(tri);
+  }
+  for (const x of [-3, C.W + 3]) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.8, 8), new THREE.MeshStandardMaterial({ color: 0x555555 })); pole.position.set(x, 1.4, z); g.add(pole); }
+  return g;
+}
 
 function tree(x, z) {
   const g = new THREE.Group();

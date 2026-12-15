@@ -28,7 +28,9 @@ function countPlates(g) {
 
 function richGame(extra = {}) {
   const all = ['board2', 'stove1', 'grill2', 'fryer2', 'oven1', 'pass4', 't4', 't5'].concat(extra.fewTables ? [] : ['t6', 't7', 't8']);
-  return new Game({ v: 1, money: 5000, day: 5, rep: 4, owned: all.concat(extra.owned || []), menu: extra.menu || [...C.DISH_ORDER], staff: extra.staff || [], counts: { plates: 4 } }, { seed: extra.seed ?? 3 });
+  const g = new Game({ v: 1, money: 5000, day: 5, rep: 4, owned: all.concat(extra.owned || []), menu: extra.menu || [...C.DISH_ORDER], staff: extra.staff || [], counts: { plates: 4 } }, { seed: extra.seed ?? 3 });
+  g.weatherOverride = 'sunny'; // scenario tests measure staff, not the forecast
+  return g;
 }
 
 export async function run() {
@@ -249,6 +251,7 @@ async function all() {
   {
     const staff = [['host', 1], ['waiter', 2], ['washer', 3], ['cook', 4], ['cook', 5]].map(([role, seed]) => ({ id: 'x' + seed, role, name: role, seed }));
     const g = new Game({ v: 1, money: 500, day: 4, rep: 3.5, owned: ['grill2', 'fryer2', 'board2', 't4', 't5'], menu: ['burger', 'fries', 'drink', 'cheeseburger', 'salad', 'combo'], staff, counts: { plates: 2 } }, { seed: 11 });
+    g.weatherOverride = 'sunny';
     g.startDay();
     let guard = 0, errs = 0;
     const oe = console.error; console.error = (...a) => { errs++; oe(...a); };
@@ -304,6 +307,100 @@ async function all() {
     out.push(`  info robots day: served ${s.served}, walkouts ${s.walkouts}`);
     check('automated kitchen serves 25+ guests', s.served >= 25, s.served);
     check('automated walk-outs under 30%', s.walkouts <= s.served * 0.3 + 2, `${s.walkouts}/${s.served}`);
+  }
+
+  section('weather');
+  {
+    const ids = new Set();
+    for (let d = 1; d <= 60; d++) ids.add(C.weatherFor(42, d));
+    check('weather is deterministic per save + day', C.weatherFor(42, 7) === C.weatherFor(42, 7));
+    check('day 1 is always sunny', C.weatherFor(99, 1) === 'sunny' && C.weatherFor(3, 1) === 'sunny');
+    check('all five kinds of day appear over two months', ['sunny', 'rain', 'heat', 'cold', 'festival'].every(w => ids.has(w)), [...ids].join());
+    const rainyDay = [...Array(60).keys()].map(i => i + 2).find(d => C.weatherFor(42, d) === 'rain');
+    const sunnyDay = [...Array(60).keys()].map(i => i + 2).find(d => C.weatherFor(42, d) === 'sunny');
+    const countSoup = day => {
+      const g = new Game({ v: 1, day, worldSeed: 42, menu: ['burger', 'fries', 'drink', 'soup', 'salad'], owned: ['stove1'] }, { seed: 8 });
+      let soup = 0;
+      for (let i = 0; i < 400; i++) { const p = { size: 1, order: null }; g.placeOrder(p); if (p.order[0].dish === 'soup') soup++; }
+      return soup;
+    };
+    const rs = countSoup(rainyDay), ss = countSoup(sunnyDay);
+    check('rain sells far more soup than sunshine', rs > ss * 1.8, `${rs} vs ${ss}`);
+    const fest = [...Array(80).keys()].map(i => i + 4).find(d => C.weatherFor(42, d) === 'festival');
+    const gf = new Game({ v: 1, day: fest, worldSeed: 42 }), gs = new Game({ v: 1, day: sunnyDay, worldSeed: 42 });
+    gf.clock = gs.clock = 0;
+    check('festivals bring crowds', gf.spawnInterval() < gs.spawnInterval() * 0.8);
+  }
+
+  section('regulars (friends)');
+  {
+    const g = new Game({ v: 1, money: 500, day: 3 }, { seed: 12 });
+    check('add a friend', g.addFriend('Notch') === null && g.friends.length === 1);
+    check('no duplicates (case-insensitive)', typeof g.addFriend('notch') === 'string');
+    check('bad names rejected', typeof g.addFriend('no spaces!') === 'string');
+    g.startDay(); g.spawnTimer = 1e9;
+    const p = g.spawnParty({ friend: g.friends[0] });
+    check('friend party arrives with a nameplate', p.friend && p.guests[0].friend === 'Notch');
+    for (let i = 0; i < 4; i++) g.spawnParty();
+    const before = g.parties.length;
+    g.spawnParty({ friend: g.friends[0] });
+    check('friends queue even when the line is full', g.parties.length === before + 1);
+    sim(g, 6);
+    const t = g.tables.find(x => x.seats >= p.size);
+    p.led = g.player; g.seatParty(p, t);
+    for (let i = 0; i < 30 * 40 && p.state !== 'ready'; i++) g.update(1 / 30);
+    g.interact(g.player, t);
+    check('friend gets a usual on the first visit', !!g.friends[0].fav && p.order[0].dish === g.friends[0].fav);
+    for (const o of p.order) { g.player.hold = o.dish === 'drink' ? { id: 'drink' } : { id: 'plate', parts: [...C.DISHES[o.dish].parts] }; g.interact(g.player, t); }
+    sim(g, 10);
+    const subtotal = p.order.reduce((a, o) => a + C.DISHES[o.dish].price, 0);
+    check('friend tips extra', t.cash >= subtotal * 1.25 - 0.01, `${t.cash} vs ${subtotal}`);
+    check('visit counted', g.friends[0].visits === 1);
+    check('review is signed', g.today.friends.length === 1 && g.today.friends[0].by === 'Notch');
+    const g2 = new Game(JSON.parse(JSON.stringify(g.save())));
+    check('friends (and their usual) are saved', g2.friends[0].name === 'Notch' && g2.friends[0].fav === g.friends[0].fav);
+    let visits = 0;
+    for (let d = 0; d < 200; d++) { const gg = new Game({ v: 1, friends: [{ name: 'A' }, { name: 'B' }] }, { seed: d }); gg.startDay(); visits += gg.friendVisits.length; }
+    check('friends visit on roughly 40% of days', visits > 120 && visits < 200, visits);
+  }
+
+  section('rearranging the kitchen');
+  {
+    const g = richGame({ staff: [{ id: 'c1', role: 'cook', name: 'c', seed: 1 }] });
+    const fridge = g.station('fridge'), sink = g.station('sink');
+    check('swap fridge and sink (same row)', g.swapStations('fridge', 'sink') === null && g.station('fridge').x === sink.x && g.station('sink').x === fridge.x);
+    check('cannot swap across rows', typeof g.swapStations('grill1', 'pass1') === 'string');
+    check('the auto-chopper stays put', typeof g.swapStations('chopper', 'counter1') === 'string');
+    check('pass line swaps work', g.swapStations('soda', 'pass1') === null);
+    const g2 = new Game(JSON.parse(JSON.stringify(g.save())));
+    check('layout is saved', g2.station('fridge').x === sink.x && g2.station('soda').x === 4);
+    let bad = [];
+    for (const s of g.stations) { g.player.x = 7.5; g.player.z = 2.5; if (!g.pathTo(g.player, s)) bad.push(s.id); }
+    check('everything is still reachable', !bad.length, bad.join());
+    g.startDay();
+    check('no swapping during service', typeof g.swapStations('fridge', 'sink') === 'string');
+    g.spawnTimer = 1e9; g.spawnParty(); sim(g, 6);
+    const p = g.parties[0]; const t = g.tables.find(x => x.seats >= p.size);
+    p.led = null; g.seatParty(p, t); sim(g, 3);
+    p.order = [{ dish: 'burger', done: false, claim: null, seat: 0 }]; g.setPartyState(p, 'food'); p.patience = p.maxPatience = 9999;
+    let guard = 0; while (!p.order[0].done && guard++ < 30 * 90) g.update(1 / 30);
+    check('cooks adapt to the new layout', p.order[0].done);
+    g.resetLayout();
+    check('reset layout', g.station('fridge').x === 0 && !Object.keys(g.layout).length);
+  }
+
+  section('footprints');
+  {
+    const g = new Game(null, { seed: 2 });
+    g.startDay(); g.spawnTimer = 1e9;
+    g.player.input = { x: 1, z: 0 };
+    sim(g, 1.5);
+    g.player.input = null;
+    check('walking is measured', g.today.walked > 4 && g.today.walked < 6, g.today.walked.toFixed(2));
+    const cells = [...g.today.heat].filter(v => v > 0).length;
+    check('heat recorded along the path', cells >= 8, cells);
+    g.clock = C.SERVICE_SECONDS; sim(g, 1);
+    check('the last day keeps its footprints for prep', g.phase === 'summary' && g.lastDay.heat && g.summary.walked > 4);
   }
 
   section('skins');
@@ -368,3 +465,4 @@ export async function diag(kind = 'auto') {
   lines.push('holding: ' + top.join(' '));
   return lines.join('\n');
 }
+
