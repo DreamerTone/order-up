@@ -88,6 +88,20 @@ button { font: inherit; cursor: pointer; border: 0; }
 .bubble.name::after { border-top-color: #2c7a7b; }
 .review .by { color: var(--teal); }
 canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 6px; background: #eadbc0; }
+/* replay + team */
+#replaybar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; background: var(--paper); padding: 10px 14px; border-radius: 16px; box-shadow: var(--shadow); z-index: 30; width: min(720px, calc(100vw - 24px)); box-sizing: border-box; }
+#replaybar b:first-child { font-family: Shrikhand, Georgia, serif; font-weight: 400; color: var(--wine); font-size: 20px; }
+#rpclock, #rpmoney { font-weight: 800; font-variant-numeric: tabular-nums; min-width: 54px; }
+#rpmoney { color: #2f7a43; }
+.rpbar { flex: 1; height: 10px; background: #eadbc0; border-radius: 6px; overflow: hidden; }
+.rpbar i { display: block; height: 100%; width: 0; background: var(--wine); }
+.team { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 13px; }
+.mate { background: #f1e4c8; border-radius: 999px; padding: 4px 10px; }
+.mate.eotd { background: var(--mustard); }
+.mate .up { color: #2f7a43; }
+.lv { font-size: 12px; background: var(--teal); color: #fff; border-radius: 6px; padding: 1px 6px; vertical-align: 2px; }
+.xpbar { height: 6px; background: #eadbc0; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+.xpbar i { display: block; height: 100%; background: var(--teal); }
 /* Recipe Lab */
 .lab { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; margin-top: 10px; }
 .lab .lbl { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 10px 0 6px; }
@@ -228,6 +242,8 @@ canvas.face { width: 32px; height: 32px; image-rendering: pixelated; border-radi
 <body>
 <canvas id="game"></canvas>
 <div id="overlay"></div>
+<div id="replaybar"><b>🎬 Replay</b><span id="rpclock">11:00</span><div class="rpbar"><i id="rpfill"></i></div><span id="rpmoney">$0</span>
+  <button class="btn small alt" id="rpspeed">10×</button><button class="btn small" id="rpstop">Done</button></div>
 
 <div id="loading"><div>Order Up!</div><div class="lb"><i id="loadbar"></i></div><div id="loadmsg" style="font:500 14px Rubik,sans-serif;opacity:.8">Warming up the grill…</div></div>
 

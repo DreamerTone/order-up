@@ -580,6 +580,19 @@ export class World {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** Draws one recorded frame of the day (stations stay as they are now). */
+  renderReplay(g, fr, cast, t, dt) {
+    this.syncLayout(g); this.syncStations(g); this.syncTables(g); this.syncWeather(g, dt); this.syncGrade(g);
+    const actors = fr.a.map(e => ({ ...cast[e.id], id: e.id, x: e.x, z: e.z, face: e.f, sitting: e.s, moving: e.m, working: e.w, leaving: e.l, hold: e.h, seat: null }));
+    const fake = { player: actors.find(a => a.kind === 'player'), workers: actors.filter(a => a.kind === 'worker'),
+      parties: [{ guests: actors.filter(a => a.kind === 'guest') }], visitors: actors.filter(a => a.kind === 'visitor') };
+    this.syncActors(fake, t, dt);
+    this.updateFx(dt);
+    this.ring.visible = false; this.moveMark.visible = false;
+    if (this.heatMesh) this.heatMesh.visible = false;
+    this.renderer.render(this.scene, this.camera);
+  }
+
   // ------------------------------------------------------------------ footprint heatmap (last day's player trail)
   syncHeat(g) {
     const data = this.showHeat && g.phase === 'prep' ? g.lastDay?.heat : null;

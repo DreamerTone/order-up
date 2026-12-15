@@ -40,6 +40,22 @@ async function boot() {
   let mode = 'title';
   let paused = false, speed = 1, recipesOpen = false, fridgeList = null, target = null;
   let layoutMode = false;
+  let replay = null; // { frames, cast, t, i, speed }
+  function startReplay() {
+    const ld = game.lastDay;
+    if (!ld?.frames?.length) return;
+    replay = { frames: ld.frames, cast: ld.cast, t: ld.frames[0].t, i: 0, speed: 10 };
+    $('summary').classList.remove('show'); $('overlay').style.visibility = 'hidden'; $('hud').style.visibility = 'hidden';
+    $('replaybar').style.display = 'flex'; $('rpspeed').textContent = '10×';
+    A.sfx('click');
+  }
+  function stopReplay() {
+    replay = null;
+    $('replaybar').style.display = 'none'; $('overlay').style.visibility = ''; $('hud').style.visibility = '';
+    $('summary').classList.add('show');
+  }
+  $('rpstop').onclick = () => stopReplay();
+  $('rpspeed').onclick = () => { if (!replay) return; replay.speed = replay.speed === 10 ? 25 : replay.speed === 25 ? 4 : 10; $('rpspeed').textContent = replay.speed + '×'; };
   let skinCanvas = await loadSkin();
   world.setPlayerSkin(skinCanvas);
 
@@ -200,6 +216,7 @@ async function boot() {
     const k = e.key.toLowerCase();
     if (fridgeList && /^[1-9]$/.test(k)) { const ing = fridgeList[+k - 1]; if (ing) pickIngredient(ing); return; }
     if (k === 'escape' && layoutMode && !document.querySelector('.modal.show')) { setLayoutMode(false); return; }
+    if (k === 'escape' && replay) { stopReplay(); return; }
     if (k === 'escape') {
       const open = [...document.querySelectorAll('.modal.show')].filter(m => m.id !== 'title');
       if (open.length) { open.forEach(m => m.classList.remove('show')); fridgeList = null; paused = false; return; }
@@ -312,6 +329,7 @@ async function boot() {
           world.showHeat = (game.lastDay?.walked || 0) > 5;
           showPaper();
         });
+        if ($('replaybtn')) $('replaybtn').onclick = () => startReplay();
         $('postcard').onclick = () => {
           const s = game.summary;
           const url = world.postcard('Order Up!', [`Day ${s.day} · ${s.weekday} · ${C.WEATHER[s.weather]?.icon || ''} ${C.WEATHER[s.weather]?.name || ''}`,
@@ -379,6 +397,12 @@ async function boot() {
     if (ui.startsWith('weather')) { game = new Game({ ...demoSave(), day: +(ui.split('-')[1] || 2), worldSeed: 1 }, { seed: 3 }); game.startDay(); for (let i = 0; i < 900; i++) game.update(1 / 30); game.events.length = 0; }
     if (ui === 'pause') { game = new Game(demoSave(), { seed: 3 }); togglePause(true); }
     if (ui === 'fridge') { game.startDay(); fridgeList = UI.openFridge(game, pickIngredient); }
+    if (ui === 'replay') {
+      game = new Game(demoSave(), { seed: 3 }); game.startDay();
+      while (game.phase !== 'summary') game.update(1 / 30);
+      game.events = game.events.filter(e => e.type === 'summary');
+      handleEvents(); startReplay(); replay.t = C.SERVICE_SECONDS * 0.62;
+    }
     if (ui === 'summary') {
       game = new Game(demoSave(), { seed: 3 }); game.startDay();
       while (game.phase !== 'summary') game.update(1 / 30);
@@ -414,7 +438,18 @@ async function boot() {
     target = mode === 'play' && !P.path ? game.targetNear(P) : null;
     UI.setHint(target ? UI.hintFor(game, target) : null);
     if (layoutMode) target = target && game.canRearrange(target) ? target : null;
-    world.render(game, time, dt, target);
+    if (replay) {
+      const F = replay.frames;
+      replay.t += dt * replay.speed;
+      while (replay.i < F.length - 1 && F[replay.i + 1].t <= replay.t) replay.i++;
+      const fr = F[replay.i];
+      const mins = Math.floor((C.OPEN_HOUR + Math.min(1, fr.t / C.SERVICE_SECONDS) * (C.CLOSE_HOUR - C.OPEN_HOUR)) * 60);
+      $('rpclock').textContent = `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, '0')}`;
+      $('rpmoney').textContent = '$' + fr.m;
+      $('rpfill').style.width = (replay.i / (F.length - 1) * 100).toFixed(1) + '%';
+      world.renderReplay(game, fr, replay.cast, time, dt);
+      if (replay.i >= F.length - 1) stopReplay();
+    } else world.render(game, time, dt, target);
     if (mode === 'play') { UI.updateHUD(game, { speed, layoutMode, showHeat: world.showHeat }); UI.updateTips(game); }
     if ($('title').classList.contains('show')) prev.render(time);
     requestAnimationFrame(frame);

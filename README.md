@@ -13,6 +13,8 @@ Things you won't find in other cooking games:
 - **Weather and The Daily Dish.** Every morning's newspaper reports yesterday's headline and today's forecast. Rain sells soup and pasta, heatwaves sell salads and sodas, cold snaps sell hearty food, and street festivals bring crowds who want burgers and pizza. Rain, snow, bunting and confetti show up in the street.
 - **Recipe Lab.** Invent your own dishes from anything your kitchen can make (a fish burger, cheesy fries, a double patty...), name them, pick an icon and set the price. The chef's taste test rates the combination; good pairings sell and get glowing reviews that mention your dish by name, clashes and greedy prices don't. Your cooks learn new recipes automatically.
 - **Health inspector.** From day 3 an inspector may turn up unannounced and walk your kitchen with a clipboard. Burnt food, piles of dirty plates, raw meat left out and messy tables all get written down. The grade (A, B or C) is posted by the front door, moves your reputation, and makes the next morning's paper.
+- **Watch the replay.** Every service is recorded. From the end-of-day summary you can watch a time-lapse of the whole day (4x, 10x or 25x) with the clock and the till ticking along: see where the queue built up and who was stuck where.
+- **Staff who grow.** Every hire has a personality (Speedy, Nimble hands, Cheerful, Quick learner, Night owl, Early bird) and earns experience from the work they actually do. Levels make them faster but they ask for a raise; the hardest worker is named Employee of the Day.
 - **Postcards.** Save a framed snapshot of your restaurant, with the day's stats, from the end-of-day summary.
 
 ## Play

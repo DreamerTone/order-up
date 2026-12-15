@@ -215,10 +215,14 @@ export function renderShop(g, tab, onBuy, onFire, friendsApi) {
   } else if (tab === 'staff') {
     for (const [role, st] of Object.entries(C.STAFF)) {
       const n = g.staffList.filter(s => s.role === role).length;
-      card({ kind: 'staff', id: role, title: `${st.name} <small style="color:var(--muted)">${n}/${C.MAX_STAFF[role]}</small>`, price: 0, priceText: `$${st.wage}/day`, owned: n >= C.MAX_STAFF[role], ownedText: 'Full', desc: st.desc, buyText: 'Hire' });
+      card({ kind: 'staff', id: role, title: `${st.name} <small style="color:var(--muted)">${n}/${C.MAX_STAFF[role]}</small>`, price: 0, priceText: `$${st.wage}/day`, owned: n >= C.MAX_STAFF[role], ownedText: 'Full', desc: st.desc + ' Every hire has a personality and gets better (and asks for a bit more pay) as they level up.', buyText: 'Hire' });
     }
     for (const u of C.UPGRADES) if (u.id === 'training') upgradeCard(g, u, card);
-    for (const s of g.staffList) card({ kind: 'fire', id: s.id, title: `👤 ${s.name}`, desc: `${C.STAFF[s.role].name}, paid $${C.STAFF[s.role].wage} at the end of each day.`, fire: true });
+    for (const s of g.staffList) {
+      const lv = C.levelOf(s.xp), T = C.TRAITS[s.trait], lo = C.LEVEL_XP[lv - 1], hi = C.LEVEL_XP[lv];
+      const bar = hi ? `<div class="xpbar"><i style="width:${Math.min(100, (s.xp - lo) / (hi - lo) * 100).toFixed(0)}%"></i></div><small class="d">${Math.floor(s.xp)} / ${hi} xp to level ${lv + 1}</small>` : '<small class="d">Max level!</small>';
+      card({ kind: 'fire', id: s.id, title: `👤 ${s.name} <span class="lv">Lv ${lv}</span>`, desc: `${C.STAFF[s.role].name}, paid $${g.wageOf(s)}/day.<br><b>${T.icon} ${T.name}:</b> ${T.desc}${bar}`, fire: true });
+    }
   } else if (tab === 'auto') {
     for (const a of C.AUTOMATION) card({ kind: 'auto', id: a.id, title: a.label, price: a.price, owned: g.has(a.id), desc: a.desc });
   } else if (tab === 'dining') {
@@ -273,8 +277,9 @@ export function renderSummary(g, onNext) {
   ${advice ? `<div style="font-size:14px;margin-top:6px;color:var(--muted)">💡 ${advice}</div>` : ''}
   ${s.inspected ? `<div style="font-size:14px;margin-top:6px">📋 Health inspection: <b class="grade g${s.inspected.letter}">${s.inspected.letter}</b> ${s.inspected.issues.length ? '· ' + s.inspected.issues.join(', ') : '· Spotless kitchen!'}</div>` : ''}
   ${customLine(g, s)}
+  ${teamStrip(s)}
   ${s.walked > 5 ? `<div style="font-size:14px;margin-top:6px">👣 You walked <b>${fmtDist(s.walked)}</b> today. Your footprints will show on the floor during prep: rearrange stations to cut the long trips.</div>` : ''}</div></div>
-  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn alt" id="postcard">📸 Postcard</button><button class="btn go" id="sumnext">Continue</button></div>`;
+  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px">${s.hasReplay ? '<button class="btn alt" id="replaybtn">🎬 Watch the replay</button>' : ''}<button class="btn alt" id="postcard">📸 Postcard</button><button class="btn go" id="sumnext">Continue</button></div>`;
   $('sumnext').onclick = onNext;
   $('summary').classList.add('show');
 }
@@ -355,7 +360,7 @@ export function renderPaper(g) {
     <div class="mast"><span>Day ${g.day} · ${g.dayName()}</span><b>The Daily Dish</b><span>Price: 1 fry</span></div>
     <h3 class="head">${esc(headline)}</h3>
     <div class="cols">
-      <div><p>${story}</p><p class="small">${friends}</p></div>
+      <div><p>${story}</p><p class="small">${friends}</p>${last?.eotd ? `<p class="small">🏅 Yesterday’s employee of the day: <b>${esc(last.eotd.name)}</b> (${C.STAFF[last.eotd.role].name.toLowerCase()}).</p>` : ''}</div>
       <div class="wx"><div class="wxi">${w.icon}</div><b>${w.name}</b><p>${w.blurb}</p>
         ${favs.length ? `<p class="small">Will sell well: <b>${favs.join(', ')}</b></p>` : ''}
         ${missing.length ? `<p class="small">Not on your menu yet: ${missing.join(', ')}</p>` : ''}</div>
@@ -444,4 +449,10 @@ function renderLab(g, onBuy, onFire, api) {
 function priceNote(price, fair) {
   const r = price / fair;
   return r > 1.35 ? '😠 Overpriced: few will order it' : r > 1.1 ? '🤨 A bit steep' : r < 0.8 ? '🤑 A steal (you’re leaving money on the table)' : '🙂 Fair price';
+}
+
+function teamStrip(s) {
+  if (!s.team?.length) return '';
+  const top = s.eotd ? s.team.find(m => m.name === s.eotd.name && m.role === s.eotd.role) : null;
+  return `<div class="team">${s.team.map(m => `<span class="mate ${m === top ? 'eotd' : ''}" title="${C.TRAITS[m.trait].name}">${C.TRAITS[m.trait].icon} <b>${esc(m.name)}</b> Lv ${m.level}${m.up ? ' <b class="up">⬆ level up!</b>' : ''}${m === top ? ' · 🏅 employee of the day' : ''}</span>`).join('')}</div>`;
 }

@@ -41,7 +41,7 @@ export class Game {
     this.visitors = [];
     this.goalIndex = s.goalIndex ?? 0;
     this.stats = Object.assign({ served: 0, bestDay: 0, handsOffBest: 0, days: 0, totalEarned: 0 }, s.stats || {});
-    this.staffList = (s.staff || []).map(x => ({ ...x }));
+    this.staffList = (s.staff || []).map(x => ({ ...x, trait: x.trait || C.TRAIT_IDS[(x.seed || 0) % C.TRAIT_IDS.length], xp: x.xp || 0 }));
     this.won = s.won || false;
     this.layout = { ...(s.layout || {}) };
     this.friends = (s.friends || []).map(f => ({ ...f }));
@@ -55,9 +55,9 @@ export class Game {
   save() {
     return {
       v: 1, money: round2(this.money), day: this.day, rep: this.rep, owned: [...this.owned], counts: this.counts, menu: this.menu,
-      goalIndex: this.goalIndex, stats: this.stats, staff: this.staffList.map(({ id, role, name, seed }) => ({ id, role, name, seed })), won: this.won,
+      goalIndex: this.goalIndex, stats: this.stats, staff: this.staffList.map(({ id, role, name, seed, trait, xp }) => ({ id, role, name, seed, trait, xp: Math.round(xp * 10) / 10 })), won: this.won,
       layout: this.layout, friends: this.friends, worldSeed: this.worldSeed, custom: this.custom, grade: this.grade,
-      lastSummary: this.lastDay?.summary ? { ...this.lastDay.summary, dishes: undefined } : null,
+      lastSummary: this.lastDay?.summary ? { ...this.lastDay.summary, dishes: undefined, team: undefined } : null,
     };
   }
 
@@ -100,8 +100,12 @@ export class Game {
     const w = makeActor(s.id, 'worker', x + this.workers.length * 0.3 % 1, z);
     w.role = s.role; w.name = s.name; w.seed = s.seed; w.robot = !!s.robot; w.home = { x, z };
     const train = 1 + 0.15 * (this.counts.training || 0);
-    w.speed = (w.robot ? 2.4 : 3.0) * train;
-    w.workMult = (w.robot ? 0.75 : 1) * train;
+    const staff = this.staffList.find(x => x.id === s.id) || null;
+    w.staff = staff;
+    const lv = staff ? 1 + C.LEVEL_BONUS * (C.levelOf(staff.xp) - 1) : 1;
+    w.baseSpeed = (w.robot ? 2.4 : 3.0) * train * lv * (staff?.trait === 'speedy' ? 1.15 : 1);
+    w.baseWork = (w.robot ? 0.75 : 1) * train * lv * (staff?.trait === 'nimble' ? 1.2 : 1);
+    w.speed = w.baseSpeed; w.workMult = w.baseWork; w.actions = 0;
     w.gen = null;
     this.workers.push(w);
     return w;
@@ -164,6 +168,7 @@ export class Game {
     this.inspection = !this.inspectorOff && this.day >= C.INSPECTOR.fromDay && (this.forceInspection || this.rand() < C.INSPECTOR.chance)
       ? { at: this.forceInspection?.at ?? 40 + this.rand() * 170, state: 'pending', samples: [], stop: 0, wait: 0 } : null;
     this.today.inspected = null;
+    this.today.frames = []; this.today.cast = {}; this.recT = 0;
     this.emit({ type: 'sfx', name: 'open' });
     this.emit({ type: 'toast', text: `Day ${this.day} - doors open!` });
   }
@@ -171,7 +176,17 @@ export class Game {
   endDay() {
     // leftover cash on tables is counted at close
     for (const t of this.tables) if (t.cash) { this.today.revenue += t.cash; this.money += t.cash; t.cash = 0; }
-    const wages = this.staffList.reduce((a, s) => a + C.STAFF[s.role].wage, 0);
+    const wages = this.staffList.reduce((a, s) => a + this.wageOf(s), 0);
+    // experience: actions today, normalised per role, become xp; the busiest is employee of the day
+    const team = [];
+    for (const w of this.workers) if (w.staff) {
+      const s = w.staff, before = C.levelOf(s.xp);
+      const gain = Math.round(w.actions / C.ROLE_XP[s.role] * 10 * (s.trait === 'quick' ? 1.5 : 1) * 10) / 10;
+      s.xp = Math.round((s.xp + gain) * 10) / 10;
+      const level = C.levelOf(s.xp);
+      team.push({ id: s.id, name: s.name, role: s.role, trait: s.trait, gain, actions: w.actions, level, up: level > before });
+    }
+    const eotd = team.filter(m => m.gain > 0).sort((a, b) => b.gain - a.gain)[0] || null;
     const rent = 20 + 6 * this.tables.filter(t => t.owned).length;
     this.money -= wages + rent;
     const td = this.today;
@@ -179,8 +194,9 @@ export class Game {
     const avg = td.ratings.length ? td.ratings.reduce((a, b) => a + b, 0) / td.ratings.length : 0;
     this.summary = { day: this.day, revenue: td.revenue, tips: td.tips, ingredients: td.ingredients, wages, rent, net, served: td.served,
       walkouts: td.walkouts, turnedAway: td.turnedAway, avg, rep: this.rep, reviews: td.reviews.slice(-4), dishes: td.dishes, inspected: td.inspected,
+      team, eotd: eotd && { name: eotd.name, role: eotd.role }, hasReplay: td.frames.length > 10,
       weekday: this.dayName(), inRed: this.money < 0, walked: td.walked, friends: td.friends, weather: td.weather };
-    this.lastDay = { heat: td.heat, walked: td.walked, summary: this.summary };
+    this.lastDay = { heat: td.heat, walked: td.walked, summary: this.summary, frames: td.frames, cast: td.cast };
     this.stats.walked = (this.stats.walked || 0) + td.walked;
     const gross = td.revenue + td.tips;
     this.stats.bestDay = Math.max(this.stats.bestDay, Math.round(gross));
@@ -221,7 +237,7 @@ export class Game {
       const n = this.staffList.filter(s => s.role === id).length;
       if (n >= C.MAX_STAFF[id]) return 'That role is full.';
       const seed = Math.floor(this.rand() * 1e6);
-      this.staffList.push({ id: uid('s'), role: id, name: C.FIRST_NAMES[seed % C.FIRST_NAMES.length], seed });
+      this.staffList.push({ id: uid('s'), role: id, name: C.FIRST_NAMES[seed % C.FIRST_NAMES.length], seed, trait: C.TRAIT_IDS[seed % C.TRAIT_IDS.length], xp: 0 });
       this.money += price; // hiring is free; wages are paid at close
     } else if (kind === 'upgrade') {
       const u = C.UPGRADES.find(x => x.id === id);
@@ -467,6 +483,27 @@ export class Game {
     for (const w of this.workers) { this.runWorker(w, dt); this.updateActor(w, dt); }
     for (const p of this.parties) for (const gst of p.guests) this.updateActor(gst, dt);
     this.updateInspection(dt);
+    if (this.today && (this.phase === 'service' || this.phase === 'closing')) {
+      this.recT -= dt;
+      if (this.recT <= 0) { this.recT = 0.2; this.recordFrame(); }
+    }
+  }
+
+  /** A snapshot of everyone for the end-of-day replay. */
+  recordFrame() {
+    const td = this.today, fr = { t: this.clock, m: Math.round(td.revenue + td.tips), a: [] };
+    const FACE = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+    const add = a => {
+      if (!td.cast[a.id]) td.cast[a.id] = { kind: a.kind, seed: a.seed, role: a.role, robot: a.robot, friend: a.friend, critic: a.critic, visitor: a.visitor };
+      const sit = a.sitting && a.seat;
+      const h = a.hold && a.hold.id !== 'party' ? (a.hold.id === 'plate' ? { id: 'plate', parts: [...a.hold.parts] } : a.hold.id === 'dirty' ? { id: 'dirty', n: a.hold.n } : { id: a.hold.id }) : null;
+      fr.a.push({ id: a.id, x: sit ? a.seat.x + 0.5 : a.x, z: sit ? a.seat.z + 0.5 : a.z, f: sit ? FACE[a.seat.face] : a.face, s: !!sit, m: a.moving, w: a.working, l: !!a.leaving, h });
+    };
+    add(this.player);
+    for (const w of this.workers) add(w);
+    for (const p of this.parties) for (const gu of p.guests) add(gu);
+    for (const v of this.visitors) add(v);
+    td.frames.push(fr);
   }
 
   get weatherId() { return this.weatherOverride || C.weatherFor(this.worldSeed, this.day); } // override: tests/screenshots
@@ -538,7 +575,7 @@ export class Game {
       if (!sl || !C.CHOP[sl.item.id]) return true;
       s.progress += dt * this.chopSpeed(actor);
       actor.working = true;
-      if (s.progress >= C.CHOP_TIME) { sl.item.id = C.CHOP[sl.item.id]; s.progress = 0; this.emit({ type: 'sfx', name: 'chop', at: s }); return true; }
+      if (s.progress >= C.CHOP_TIME) { sl.item.id = C.CHOP[sl.item.id]; s.progress = 0; if (actor.staff) actor.actions++; this.emit({ type: 'sfx', name: 'chop', at: s }); return true; }
       if (Math.floor((s.progress - dt) * 3) !== Math.floor(s.progress * 3)) this.emit({ type: 'sfx', name: 'knife', at: s });
       return false;
     }
@@ -546,7 +583,7 @@ export class Game {
       if (s.dirty <= 0) return true;
       s.progress += dt * this.washSpeed(actor);
       actor.working = true;
-      if (s.progress >= C.WASH_TIME) { s.dirty--; this.rack.clean++; s.progress = 0; this.emit({ type: 'sfx', name: 'wash', at: s }); return s.dirty <= 0; }
+      if (s.progress >= C.WASH_TIME) { s.dirty--; this.rack.clean++; s.progress = 0; if (actor.staff) actor.actions++; this.emit({ type: 'sfx', name: 'wash', at: s }); return s.dirty <= 0; }
       return false;
     }
     return true;
@@ -601,6 +638,12 @@ export class Game {
    * Returns null on success, a string explaining why not, or {menu:'fridge'} when the player must pick.
    */
   interact(actor, target, choice) {
+    const r = this.interactRaw(actor, target, choice);
+    if (r == null && actor.staff) actor.actions++;   // experience: every successful action counts
+    return r;
+  }
+
+  interactRaw(actor, target, choice) {
     if (!target) return 'Nothing here.';
     if (target.kind === 'party') return this.interactParty(actor, target.party);
     if (target.cells) return this.interactTable(actor, target);
@@ -934,7 +977,8 @@ export class Game {
     const subtotal = p.order.reduce((a, o) => a + this.dishes[o.dish].price, 0);
     this.scoreParty(p);
     const stars = p.stars;
-    const tip = subtotal * Math.max(0, (stars - 2) * 0.06) * (p.critic ? 2 : 1);
+    const cheer = 1 + 0.06 * this.workers.filter(w => w.staff?.trait === 'cheerful').length;
+    const tip = subtotal * Math.max(0, (stars - 2) * 0.06) * (p.critic ? 2 : 1) * cheer;
     t.cash = round2(subtotal + tip);
     t.dirty = p.order.filter(o => o.dish !== 'drink').length;
     this.today.revenue += subtotal;
@@ -1084,8 +1128,17 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ staff AI (generators: yield = wait one tick)
+  /** Night owls and early birds speed up at their time of day. */
+  traitTime(w) {
+    const t = w.staff?.trait, f = (this.clock || 0) / C.SERVICE_SECONDS;
+    return (t === 'nightowl' && f >= 0.6) || (t === 'earlybird' && f < 0.3) ? 1.15 : 1;
+  }
+  wageOf(s) { return C.STAFF[s.role].wage + C.LEVEL_WAGE * (C.levelOf(s.xp || 0) - 1); }
+
   runWorker(w, dt) {
     w.working = false;
+    const tf = this.traitTime(w);
+    w.speed = w.baseSpeed * tf; w.workMult = w.baseWork * tf;
     w.dt = dt;
     if (this.phase !== 'service' && this.phase !== 'closing') { w.gen = null; return; }
     if (!w.gen) {

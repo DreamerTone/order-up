@@ -260,6 +260,13 @@ async function all() {
     console.error = oe;
     const s = g.summary || {};
     out.push(`  info staffed day: served ${s.served}, walkouts ${s.walkouts}, turned away ${s.turnedAway}, revenue $${s.revenue?.toFixed(0)}, tips $${s.tips?.toFixed(0)}, profit $${s.net?.toFixed(0)}, avg ${s.avg?.toFixed(2)}★`);
+    out.push(`  info team: ${(s.team || []).map(m => `${m.role} ${m.actions} actions -> +${m.gain}xp`).join(', ')}; eotd ${s.eotd?.name}`);
+    check('every staff member gains experience', (s.team || []).length === 5 && s.team.every(m => m.gain > 0));
+    check('an employee of the day is picked', !!s.eotd);
+    check('the replay was recorded', g.lastDay.frames.length > 1000 && g.lastDay.frames.every((f, i, F) => !i || f.t >= F[i - 1].t), g.lastDay.frames.length);
+    const ids = new Set(g.lastDay.frames.flatMap(f => f.a.map(a => a.id)));
+    check('every recorded actor has a cast entry', [...ids].every(id => g.lastDay.cast[id]));
+    check('the replay is not saved to storage', !JSON.stringify(g.save()).includes('"frames"'));
     check('day completes', g.phase === 'summary');
     check('no staff errors', errs === 0, errs + ' errors');
     check('staff served at least 20 guests', s.served >= 20, s.served);
@@ -476,6 +483,27 @@ async function all() {
     check('grade is saved', new Game(JSON.parse(JSON.stringify(dirty.save()))).grade.letter === 'C');
     const early = new Game({ v: 1, day: 1 }); early.forceInspection = { at: 1 }; early.startDay();
     check('no inspections in the first days', !early.inspection);
+  }
+
+  section('staff growth');
+  {
+    check('levels from xp', C.levelOf(0) === 1 && C.levelOf(20) === 2 && C.levelOf(179) === 4 && C.levelOf(999) === 5);
+    const mk = (trait, xp) => new Game({ v: 1, staff: [{ id: 'a', role: 'waiter', name: 'A', seed: 1, trait, xp }] }, { seed: 1 }).workers[0];
+    check('higher levels move faster', mk('cheerful', 180).baseSpeed > mk('cheerful', 0).baseSpeed * 1.2);
+    check('speedy walks faster', mk('speedy', 0).baseSpeed > mk('cheerful', 0).baseSpeed * 1.1);
+    check('nimble works faster', mk('nimble', 0).baseWork > mk('cheerful', 0).baseWork * 1.15);
+    const g = new Game({ v: 1, staff: [{ id: 'a', role: 'cook', name: 'A', seed: 1, trait: 'nightowl', xp: 0 }] }, { seed: 1 });
+    g.startDay(); const w = g.workers[0];
+    g.clock = 10; g.runWorker(w, 0.01); const early = w.speed;
+    g.clock = C.SERVICE_SECONDS * 0.8; g.runWorker(w, 0.01);
+    check('night owls speed up in the evening', w.speed > early * 1.1);
+    const lv3 = new Game({ v: 1, staff: [{ id: 'a', role: 'cook', name: 'A', seed: 1, xp: 60 }] });
+    check('experienced staff earn more', lv3.wageOf(lv3.staffList[0]) === C.STAFF.cook.wage + 2 * C.LEVEL_WAGE);
+    const old = new Game({ v: 1, staff: [{ id: 'a', role: 'host', name: 'A', seed: 7 }] });
+    check('old saves get a trait and zero xp', C.TRAITS[old.staffList[0].trait] && old.staffList[0].xp === 0);
+    old.money = 999; old.buy('staff', 'waiter');
+    check('new hires get a trait', !!C.TRAITS[old.staffList[1].trait]);
+    check('traits and xp are saved', new Game(JSON.parse(JSON.stringify(lv3.save()))).staffList[0].xp === 60);
   }
 
   section('skins');

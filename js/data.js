@@ -300,3 +300,19 @@ export const CUSTOM_REVIEWS = {
 // ------------------------------------------------------------------ health inspector
 export const INSPECTOR = { fromDay: 3, chance: 0.22, stops: 3, perStop: 5 };
 export const GRADE_EFFECT = { A: 0.08, B: 0, C: -0.12 };
+
+// ------------------------------------------------------------------ staff growth: personalities and levels
+export const TRAITS = {
+  speedy:    { name: 'Speedy', icon: '👟', desc: 'Walks 15% faster.' },
+  nimble:    { name: 'Nimble hands', icon: '🙌', desc: 'Chops and washes 20% faster.' },
+  cheerful:  { name: 'Cheerful', icon: '😄', desc: 'Guests tip 6% more on days they work.' },
+  quick:     { name: 'Quick learner', icon: '📚', desc: 'Gains experience 50% faster.' },
+  nightowl:  { name: 'Night owl', icon: '🦉', desc: '15% faster from 5 pm.' },
+  earlybird: { name: 'Early bird', icon: '🐦', desc: '15% faster until 2 pm.' },
+};
+export const TRAIT_IDS = Object.keys(TRAITS);
+export const LEVEL_XP = [0, 20, 50, 100, 180];   // experience needed for levels 1..5
+export const LEVEL_BONUS = 0.06;                 // speed + work rate per level above 1
+export const LEVEL_WAGE = 5;                     // extra wage per level above 1
+export const ROLE_XP = { cook: 60, waiter: 65, host: 20, washer: 50 }; // actions in a typical busy day (= 10 xp)
+export function levelOf(xp) { let l = 1; while (l < LEVEL_XP.length && xp >= LEVEL_XP[l]) l++; return l; }
