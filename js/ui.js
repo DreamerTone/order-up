@@ -1,0 +1,261 @@
+// DOM side: HUD, hints, tutorial tips, recipe book, fridge picker, shop, day summary.
+import * as C from './data.js';
+import { DISH_ICON } from './world.js';
+
+const $ = id => document.getElementById(id);
+const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(n % 1 && Math.abs(n) < 100 ? 2 : 0);
+const stars = r => { const n = Math.round(r); return '★'.repeat(n) + '☆'.repeat(5 - n); };
+const STATION_NAME = { fridge: 'Fridge', counter: 'Counter', board: 'Cutting board', stove: 'Stove', grill: 'Grill', fryer: 'Fryer', oven: 'Pizza oven',
+  sink: 'Sink', dishmachine: 'Dish machine', trash: 'Bin', chopper: 'Auto-chopper', rack: 'Plate rack', pass: 'Pass', soda: 'Soda machine' };
+const COOK_VERB = { grill: 'Grill', fryer: 'Fry', stove: 'Boil' };
+
+export function partName(id) { return C.ITEMS[id]?.name || id; }
+
+export function recipeLine(dish) {
+  const d = C.DISHES[dish];
+  if (d.drink) return 'Soda machine → pour (no plate needed)';
+  if (dish === 'pizza') return 'Oven ← dough + sliced tomato + cheese, bake 11s → take with a plate';
+  const step = p => {
+    const s = C.COMPONENT_SOURCE[p];
+    if (!s) return partName(p);
+    const raw = C.INGREDIENTS[s.ing].name;
+    const bits = [raw];
+    if (s.chop) bits.push('chop');
+    if (s.cook) bits.push(s.cook === 'stove' ? 'stove' : s.cook);
+    return bits.join(' → ');
+  };
+  return 'Plate + ' + d.parts.map(step).join(' + ');
+}
+
+// ------------------------------------------------------------------ HUD
+export function updateHUD(g, opts) {
+  $('day').textContent = `Day ${g.day}`;
+  const f = g.phase === 'service' || g.phase === 'closing' ? Math.min(1, g.clock / C.SERVICE_SECONDS) : 0;
+  const mins = Math.floor((C.OPEN_HOUR + f * (C.CLOSE_HOUR - C.OPEN_HOUR)) * 60);
+  $('time').textContent = g.phase === 'closing' ? 'Closing' : g.phase === 'service' ? `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}` : 'Prep';
+  $('sunbar').style.width = (f * 100).toFixed(1) + '%';
+  $('money').textContent = money(Math.floor(g.money));
+  $('money').style.color = g.money < 0 ? 'var(--red)' : '';
+  const repHtml = `${stars(g.rep)} <b>${g.rep.toFixed(1)}</b>`;
+  if ($('rep')._h !== repHtml) { $('rep').innerHTML = repHtml; $('rep')._h = repHtml; }
+  const goal = C.GOALS[g.goalIndex];
+  $('goal').style.display = goal ? '' : 'none';
+  if (goal) { $('goaltext').textContent = goal.text; $('goalrw').textContent = '+' + money(goal.reward); }
+  const held = g.player.hold;
+  $('held').style.display = held && held.id !== 'party' ? '' : 'none';
+  if (held) $('held').textContent = '✋ ' + g.itemName(held);
+  $('speed').style.display = g.workers.length && (g.phase === 'service' || g.phase === 'closing') ? '' : 'none';
+  $('speed').style.background = opts.speed > 1 ? 'var(--mustard)' : '';
+  $('prepbar').style.display = g.phase === 'prep' ? 'flex' : 'none';
+  $('bottom').style.display = g.phase === 'prep' ? 'none' : 'flex';
+}
+
+export function setHint(h) {
+  const el = $('hint');
+  const html = !h ? '<span style="opacity:.7">Walk up to something to use it</span>' : h.why ? `<span class="why">${h.text}</span>` : `<kbd>E</kbd>${h.text}`;
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
+}
+
+/** Describe what pressing E would do on `t` (keeps the player from guessing). */
+export function hintFor(g, t) {
+  if (!t) return null;
+  const h = g.player.hold;
+  const hn = h ? g.itemName(h) : '';
+  if (t.kind === 'party') return h ? { why: true, text: 'Free your hands to greet guests' } : { text: `Greet the party of ${t.party.size}` };
+  if (t.cells) {
+    if (!t.owned) return { why: true, text: `Table for sale: $${t.price}` };
+    const p = t.party;
+    if (h?.id === 'party') {
+      if (p || t.cash || t.dirty) return { why: true, text: p ? 'Table taken' : 'Clear this table first' };
+      if (h.party.size > t.seats) return { why: true, text: `Party of ${h.party.size} needs a 4-seat table` };
+      return { text: 'Seat them here' };
+    }
+    if (p?.state === 'ready') return h ? { why: true, text: 'Free your hands to take the order' } : { text: 'Take their order' };
+    if (p?.state === 'food') {
+      if (!h) return { why: true, text: 'Waiting for: ' + p.order.filter(o => !o.done).map(o => C.DISHES[o.dish].name).join(', ') };
+      const dish = g.dishOf(h);
+      return dish && p.order.some(o => !o.done && o.dish === dish) ? { text: `Serve ${C.DISHES[dish].name}` } : { why: true, text: dish ? `They didn't order ${C.DISHES[dish].name}` : 'Not a finished dish yet' };
+    }
+    if (!p && (t.cash || t.dirty)) return { text: t.cash ? `Collect $${t.cash.toFixed(2)}${t.dirty && !h ? ' + plates' : ''}` : h ? 'Free your hands for the plates' : 'Clear the dirty plates' };
+    if (p) return { why: true, text: { browsing: 'Reading the menu…', seating: 'Sitting down…', eating: 'Enjoying their meal 😋' }[p.state] || 'Busy' };
+    return { why: true, text: 'Empty table' };
+  }
+  const s = t;
+  const nm = STATION_NAME[s.type] || s.type;
+  if (!s.owned) return { why: true, text: `${s.label || nm}: buy it in the shop ($${s.price})` };
+  const sl = s.slots[0];
+  switch (s.type) {
+    case 'fridge': return h ? { why: true, text: 'Hands full' } : { text: 'Open the fridge' };
+    case 'counter': case 'pass': case 'board':
+      if (h?.id === 'party') return { why: true, text: 'Seat them at a table' };
+      if (!h && sl) return s.type === 'board' && C.CHOP[sl.item.id] ? { text: `Chop ${g.itemName(sl.item)} (hold still)` } : { text: `Take ${g.itemName(sl.item)}` };
+      if (h && !sl) {
+        if (s.type === 'pass' && !(h.id === 'plate' || h.id === 'drink')) return { why: true, text: 'Only finished food goes on the pass' };
+        if (h.id === 'dirty') return { why: true, text: 'Dirty plates go to the sink' };
+        return s.type === 'board' && C.CHOP[h.id] ? { text: `Chop ${hn}` } : { text: `Put down ${hn}` };
+      }
+      if (h && sl) {
+        if (h.id === 'plate' && sl.item.id !== 'plate') return g.canAddToPlate(h.parts, sl.item.id) ? { text: `Add ${g.itemName(sl.item)} to the plate` } : { why: true, text: `${g.itemName(sl.item)} doesn't go with that` };
+        if (sl.item.id === 'plate' && h.id !== 'plate' && h.id !== 'dirty') return g.canAddToPlate(sl.item.parts, h.id) ? { text: `Add ${hn} to the plate` } : { why: true, text: `${hn} doesn't go with that` };
+        return { why: true, text: 'Something is already here' };
+      }
+      return { why: true, text: `Empty ${nm.toLowerCase()}` };
+    case 'grill': case 'fryer': case 'stove': {
+      const rec = C.COOK[s.type];
+      const ready = s.slots.find(x => x.item.id !== x.src);
+      if (h && rec[h.id]) return s.slots.length >= g.capOf(s) ? { why: true, text: 'No room yet' } : { text: `${COOK_VERB[s.type]} ${hn}` };
+      if (h?.id === 'plate' && ready) return ready.item.id === 'burnt' ? { why: true, text: 'Burnt! Take it to the bin' } : g.canAddToPlate(h.parts, ready.item.id) ? { text: `Plate the ${g.itemName(ready.item)}` } : { why: true, text: `${g.itemName(ready.item)} doesn't go with that` };
+      if (!h && s.slots.length) return { text: `Take ${g.itemName((ready || s.slots[0]).item)}${ready ? '' : ' (not done!)'}` };
+      if (h) return { why: true, text: `${hn} can't go on the ${nm.toLowerCase()}` };
+      return { why: true, text: `${nm}: ` + Object.keys(rec).map(partName).join(' / ') };
+    }
+    case 'oven':
+      if (h && C.PIZZA_PARTS.includes(h.id)) return { text: `Add ${hn} to the pizza` };
+      if (sl?.baking && sl.item.id !== 'pizza_raw') return h?.id === 'plate' ? { text: 'Plate the pizza' } : !h ? { text: `Take ${g.itemName(sl.item)}` } : { why: true, text: 'Bring an empty plate' };
+      return { why: true, text: sl?.baking ? 'Baking…' : 'Oven: dough + sliced tomato + cheese' };
+    case 'soda':
+      if (s.slots.length && !h) return { text: 'Take the soda' };
+      if (s.fill > 0) return { why: true, text: 'Pouring…' };
+      return h ? { why: true, text: 'Hands full' } : { text: 'Pour a soda' };
+    case 'rack':
+      if (!h) return s.clean > 0 ? { text: `Take a clean plate (${s.clean} left)` } : { why: true, text: 'No clean plates. Wash some!' };
+      return h.id === 'plate' && !h.parts.length ? { text: 'Put the plate back' } : { why: true, text: 'Only empty plates go here' };
+    case 'sink':
+      if (h?.id === 'dirty') return { text: 'Drop them in & wash' };
+      if (!h && s.dirty > 0) return { text: `Wash plates (${s.dirty}) - hold still` };
+      return { why: true, text: s.dirty ? 'Free your hands to wash' : 'Sink: bring dirty plates here' };
+    case 'dishmachine': return h?.id === 'dirty' ? { text: 'Load the dish machine' } : { why: true, text: s.running ? 'Washing…' : 'Load dirty plates here' };
+    case 'chopper':
+      if (h && C.CHOP[h.id]) return { text: `Drop ${hn} in` };
+      if (!h && s.slots.some(x => !C.CHOP[x.item.id])) return { text: 'Take the chopped veg' };
+      return { why: true, text: 'Auto-chopper: drop veg in' };
+    case 'trash':
+      if (!h) return { why: true, text: 'Bin' };
+      if (h.id === 'dirty') return { why: true, text: "Wash them, don't bin them!" };
+      return { text: h.id === 'plate' ? 'Scrape the plate' : `Bin ${hn}` };
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------ tutorial tips
+export function updateTips(g) {
+  const el = $('tips');
+  const show = g.phase === 'service' && g.day <= 3 && g.workers.filter(w => !w.robot).length < 3;
+  let tip = '';
+  if (show) {
+    const P = g.player, h = P.hold;
+    const tableWith = st => g.parties.find(p => p.state === st);
+    if (h?.id === 'party') tip = '<b>Seat them:</b> walk to a free table (big enough for the party) and press <span class="kbd">E</span>.';
+    else if (g.parties.some(p => p.state === 'waiting' && !p.led)) tip = '<b>Guests at the door!</b> Walk over and press <span class="kbd">E</span> to greet them, then lead them to a table.';
+    else if (tableWith('ready')) tip = '<b>Someone is waving ✋</b> Go to their table and press <span class="kbd">E</span> to take the order.';
+    else if (g.tables.some(t => !t.party && (t.cash || t.dirty))) tip = '<b>Clear the table:</b> collect the 💵, then carry the dirty plates to the sink and wash them.';
+    else if (tableWith('food')) {
+      const o = tableWith('food').order.find(x => !x.done);
+      tip = o ? `<b>Cook it:</b> ${DISH_ICON[o.dish]} ${C.DISHES[o.dish].name}: ${recipeLine(o.dish)}. Then bring it to the table.` : '';
+      if (h?.id === 'plate' && !h.parts.length) tip = '<b>Fill the plate:</b> walk to cooked food (grill, counter…) and press <span class="kbd">E</span> to add it.';
+    } else if (g.rack.clean <= 1 && g.sink.dirty) tip = '<b>Running out of plates!</b> Wash them at the sink.';
+    else tip = '<b>Quiet moment?</b> Prep ahead: put a patty on the grill, chop lettuce, or pour a soda. Food left on counters keeps.';
+  }
+  el.style.display = tip ? 'block' : 'none';
+  if (el._h !== tip) { el.innerHTML = tip; el._h = tip; }
+}
+
+export function renderRecipes(g) {
+  const html = '<h3>Recipes</h3>' + g.menu.map(d => `<div class="r"><b>${DISH_ICON[d]} ${C.DISHES[d].name}</b> <span style="color:#2f7a43;font-weight:800">$${C.DISHES[d].price}</span><small>${recipeLine(d)}</small></div>`).join('')
+    + '<div class="r"><small>Chopping and washing: stand still at the board/sink. Cooked food burns if you leave it too long!</small></div>';
+  $('recipes').innerHTML = html;
+}
+
+// ------------------------------------------------------------------ fridge picker
+export function openFridge(g, onPick) {
+  const grid = $('fridgegrid');
+  const list = g.fridgeChoices();
+  grid.innerHTML = list.map((id, i) => `<button class="ing" data-ing="${id}"><span class="n">${C.INGREDIENTS[id].name}</span><span class="c">$${g.ingredientCost(id).toFixed(2)}</span><span class="kbd k">${i + 1}</span></button>`).join('');
+  grid.querySelectorAll('.ing').forEach(b => b.onclick = () => onPick(b.dataset.ing));
+  $('fridge').classList.add('show');
+  return list;
+}
+
+// ------------------------------------------------------------------ shop
+const TABS = [['menu', '🍔 Menu'], ['kitchen', '🔥 Kitchen'], ['staff', '🧑‍🍳 Staff'], ['auto', '🤖 Automation'], ['dining', '🪑 Dining room']];
+
+export function renderShop(g, tab, onBuy, onFire) {
+  $('wallet').textContent = money(Math.floor(g.money));
+  $('tabs').innerHTML = TABS.map(([id, label]) => `<button class="tab ${id === tab ? 'on' : ''}" data-tab="${id}">${label}</button>`).join('');
+  const cards = [];
+  const card = (o) => cards.push(o);
+  if (tab === 'menu') {
+    for (const id of C.DISH_ORDER) {
+      const d = C.DISHES[id];
+      const on = g.menu.includes(id);
+      const needs = d.needs && !g.station(d.needs + '1').owned ? `Needs the ${d.needs === 'oven' ? 'Pizza Oven' : 'Stove'} (Kitchen tab).` : '';
+      card({ kind: 'dish', id, title: `${DISH_ICON[id]} ${d.name}`, price: on ? null : d.cost, owned: on, desc: `Sells for <b>$${d.price}</b>. ${recipeLine(id)}. ${needs}`, lock: !!needs });
+    }
+  } else if (tab === 'kitchen') {
+    for (const s of C.STATIONS) if (s.price && !s.auto) card({ kind: 'station', id: s.id, title: s.label, price: s.price, owned: g.station(s.id).owned, desc: stationDesc(s.type) });
+    for (const u of C.UPGRADES) if (['plates', 'shoes', 'knife', 'sponge'].includes(u.id)) upgradeCard(g, u, card);
+  } else if (tab === 'staff') {
+    for (const [role, st] of Object.entries(C.STAFF)) {
+      const n = g.staffList.filter(s => s.role === role).length;
+      card({ kind: 'staff', id: role, title: `${st.name} <small style="color:var(--muted)">${n}/${C.MAX_STAFF[role]}</small>`, price: 0, priceText: `$${st.wage}/day`, owned: n >= C.MAX_STAFF[role], ownedText: 'Full', desc: st.desc, buyText: 'Hire' });
+    }
+    for (const u of C.UPGRADES) if (u.id === 'training') upgradeCard(g, u, card);
+    for (const s of g.staffList) card({ kind: 'fire', id: s.id, title: `👤 ${s.name}`, desc: `${C.STAFF[s.role].name}, paid $${C.STAFF[s.role].wage} at the end of each day.`, fire: true });
+  } else if (tab === 'auto') {
+    for (const a of C.AUTOMATION) card({ kind: 'auto', id: a.id, title: a.label, price: a.price, owned: g.has(a.id), desc: a.desc });
+  } else if (tab === 'dining') {
+    for (const t of C.TABLES) if (t.price) card({ kind: 'table', id: t.id, title: `Table for ${t.seats}`, price: t.price, owned: g.tables.find(x => x.id === t.id).owned, desc: `More seats, more guests. Rent goes up $6/day per table.` });
+    for (const d of C.DECOR) card({ kind: 'decor', id: d.id, title: d.label, price: d.price, owned: g.has(d.id), desc: d.desc + ' Guests rate you higher.' });
+    for (const u of C.UPGRADES) if (u.id === 'signage') upgradeCard(g, u, card);
+  }
+  $('shopitems').innerHTML = cards.map((c, i) => {
+    if (c.fire) return `<div class="item"><div class="top"><span class="t">${c.title}</span></div><div class="d">${c.desc}</div><button class="btn small alt" data-i="${i}">Let go</button></div>`;
+    const afford = g.money >= (c.price || 0);
+    const priceTxt = c.priceText || (c.price != null ? money(c.price) : '');
+    return `<div class="item ${c.owned ? 'owned' : ''}"><div class="top"><span class="t">${c.title}</span><span class="p">${c.owned ? '' : priceTxt}</span></div><div class="d">${c.desc}</div>`
+      + (c.owned ? `<span class="tag2">✔ ${c.ownedText || 'Owned'}</span>` : `<button class="btn small" data-i="${i}" ${!afford || c.lock ? 'disabled' : ''}>${c.buyText || 'Buy'}</button>`) + '</div>';
+  }).join('');
+  $('shopitems').querySelectorAll('button[data-i]').forEach(b => b.onclick = () => { const c = cards[+b.dataset.i]; c.fire ? onFire(c.id) : onBuy(c.kind, c.id); });
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => renderShop(g, b.dataset.tab, onBuy, onFire));
+  $('shop').dataset.tab = tab;
+}
+
+function upgradeCard(g, u, card) {
+  const n = g.counts[u.id] || 0;
+  const price = g.priceOf('upgrade', u.id);
+  card({ kind: 'upgrade', id: u.id, title: u.label + (u.repeat ? ` <small style="color:var(--muted)">${n}/${u.repeat}</small>` : ''), price, owned: price == null, ownedText: u.repeat ? 'Maxed' : 'Owned', desc: u.desc });
+}
+
+function stationDesc(type) {
+  return {
+    board: 'A second board so two people can chop at once.', stove: 'Unlocks soup and spaghetti.', grill: 'Two more grill spots for patties and steaks.',
+    fryer: 'Two more fryer baskets.', oven: 'Unlocks Margherita Pizza.', pass: 'Room for one more finished plate.',
+  }[type] || '';
+}
+
+// ------------------------------------------------------------------ summary
+export function renderSummary(g, onNext) {
+  const s = g.summary;
+  const row = (label, v, cls = '') => `<span>${label}</span><span class="${cls}">${v}</span>`;
+  const reviews = s.reviews.length ? s.reviews.map(r => `<div class="review"><span class="s">${'★'.repeat(Math.round(r.stars))}${'☆'.repeat(5 - Math.round(r.stars))}</span> ${r.critic ? '<b>Food critic:</b> ' : ''}“${r.text}”</div>`).join('') : '<div class="review">No reviews today.</div>';
+  $('sumcard').innerHTML = `<h2>Day ${s.day} done!</h2><p class="sub">${s.served} guests served${s.walkouts ? `, ${s.walkouts} walked out` : ''}${s.turnedAway ? `, ${s.turnedAway} saw the queue and left` : ''}.</p>
+  <div class="sumgrid"><div class="stats">
+    ${row('Food sales', money(s.revenue), 'pos')}${row('Tips', money(s.tips), 'pos')}${row('Ingredients', money(-s.ingredients), 'neg')}
+    ${row('Wages', money(-s.wages), 'neg')}${row('Rent', money(-s.rent), 'neg')}
+    <span class="tot">Profit</span><span class="tot ${s.net >= 0 ? 'pos' : 'neg'}">${money(s.net)}</span>
+  </div><div><div style="font-weight:800;margin-top:10px">Reputation: <span style="color:#e0a100">${stars(g.rep)}</span> ${g.rep.toFixed(2)}</div>
+  <div class="reviews">${reviews}</div></div></div>
+  <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px"><button class="btn go" id="sumnext">Continue</button></div>`;
+  $('sumnext').onclick = onNext;
+  $('summary').classList.add('show');
+}
+
+// ------------------------------------------------------------------ toasts
+export function toast(text, cls = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + cls;
+  el.innerHTML = text;
+  $('toasts').appendChild(el);
+  while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+  setTimeout(() => { el.style.transition = 'opacity .4s'; el.style.opacity = '0'; setTimeout(() => el.remove(), 420); }, cls === 'goal' ? 3800 : 2400);
+}

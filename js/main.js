@@ -1,0 +1,354 @@
+// Boot, game loop, input, screens and saving.
+import * as THREE from 'three';
+import * as C from './data.js';
+import { Game } from './sim.js';
+import { World } from './world.js';
+import * as UI from './ui.js';
+import * as A from './audio.js';
+import { buildCharacter, animateCharacter, defaultPlayerSkin, skinFromFile, skinFromUsername, canvasFromImage } from './skin.js';
+
+const params = new URLSearchParams(location.search);
+const SAVE_KEY = 'orderup-save-v1', SKIN_KEY = 'orderup-skin-v1', SET_KEY = 'orderup-settings-v1';
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode: play without saving */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { } },
+};
+
+if (params.has('test')) {
+  const m = await import('./tests.js');
+  if (params.get('test') === 'diag') {
+    const txt = await m.diag(params.get('kind') || 'auto');
+    document.body.innerHTML = '<pre>' + txt + '</pre>';
+    if (location.hostname === '127.0.0.1') await fetch('/__results', { method: 'POST', body: txt });
+  } else await m.run();
+} else {
+  await boot();
+}
+
+async function boot() {
+  const canvas = $('game');
+  const world = new World(canvas, $('overlay'));
+  world.resize(innerWidth, innerHeight);
+  await world.load(f => { $('loadbar').style.width = (f * 100).toFixed(0) + '%'; });
+  const settings = JSON.parse(store.get(SET_KEY) || '{}');
+  A.setMusic(settings.music !== false);
+  A.setSfx(settings.sfx !== false);
+
+  let game = new Game(loadSave());
+  let mode = 'title';
+  let paused = false, speed = 1, recipesOpen = false, fridgeList = null, target = null;
+  let skinCanvas = await loadSkin();
+  world.setPlayerSkin(skinCanvas);
+  window.__game = () => game; window.__world = world;
+
+  // ---------------------------------------------------------------- skin preview (title screen)
+  const prev = setupPreview($('skinprev'));
+  prev.set(skinCanvas);
+  const skinMsg = (t, err) => { $('skinmsg').textContent = t; $('skinmsg').className = err ? 'err' : ''; };
+  const applySkin = (c, msg) => {
+    skinCanvas = c;
+    world.setPlayerSkin(c);
+    prev.set(c);
+    try { store.set(SKIN_KEY, c.toDataURL('image/png')); } catch { }
+    skinMsg(msg);
+  };
+  $('mcfetch').onclick = async () => {
+    const name = $('mcname').value;
+    skinMsg('Looking up ' + name + '…');
+    try { applySkin(await skinFromUsername(name), `Wearing ${name.trim()}'s skin.`); } catch (e) { skinMsg(e.message, true); }
+  };
+  $('mcname').onkeydown = e => { if (e.key === 'Enter') $('mcfetch').click(); e.stopPropagation(); };
+  $('skinfile').onchange = async e => {
+    try { applySkin(await skinFromFile(e.target.files[0]), 'Skin loaded.'); } catch (err) { skinMsg(err.message, true); }
+    e.target.value = '';
+  };
+  $('skinreset').onclick = () => { store.del(SKIN_KEY); applySkin(defaultPlayerSkin(), 'Back to the house chef.'); };
+
+  // ---------------------------------------------------------------- screens
+  const refreshTitle = () => {
+    const has = !!store.get(SAVE_KEY);
+    $('playbtn').textContent = mode === 'paused-title' ? 'Back to the kitchen' : has ? `Continue (Day ${game.day})` : 'Play';
+    $('newbtn').style.display = has && mode !== 'paused-title' ? '' : 'none';
+  };
+  refreshTitle();
+  $('playbtn').onclick = () => {
+    A.initAudio(); A.startMusic(); A.sfx('click');
+    $('title').classList.remove('show');
+    $('hud').style.display = 'block';
+    if (mode === 'paused-title') { mode = 'play'; paused = false; return; }
+    mode = 'play';
+    UI.renderRecipes(game);
+    if (game.phase === 'prep' && game.day === 1 && !game.stats.days) UI.toast('Welcome! Press <b>Open the doors</b> when you\'re ready.');
+  };
+  $('newbtn').onclick = () => {
+    if (!confirm('Start a brand-new restaurant? Your current one will be lost.')) return;
+    store.del(SAVE_KEY);
+    game = new Game(null);
+    refreshTitle();
+    $('playbtn').click();
+  };
+  $('openbtn').onclick = () => { A.initAudio(); game.startDay(); UI.renderRecipes(game); speed = 1; };
+  $('shopbtn').onclick = () => openShop('menu');
+  $('bookbtn').onclick = () => { recipesOpen = !recipesOpen; $('recipes').style.display = recipesOpen ? 'block' : 'none'; UI.renderRecipes(game); };
+  $('speed').onclick = () => { speed = speed > 1 ? 1 : 3; A.sfx('click'); };
+  $('pausebtn').onclick = () => togglePause();
+  $('resume').onclick = () => togglePause(false);
+  const syncAudioBtns = () => { const s = A.audioState(); $('musicbtn').textContent = 'Music: ' + (s.musicOn ? 'on' : 'off'); $('sfxbtn').textContent = 'Sound: ' + (s.sfxOn ? 'on' : 'off'); store.set(SET_KEY, JSON.stringify({ music: s.musicOn, sfx: s.sfxOn })); };
+  $('musicbtn').onclick = () => { A.setMusic(!A.audioState().musicOn); syncAudioBtns(); };
+  $('sfxbtn').onclick = () => { A.setSfx(!A.audioState().sfxOn); syncAudioBtns(); };
+  syncAudioBtns();
+  $('skinbtn').onclick = () => { $('pause').classList.remove('show'); mode = 'paused-title'; refreshTitle(); $('title').classList.add('show'); };
+  $('quitbtn').onclick = () => { $('pause').classList.remove('show'); paused = false; mode = 'title'; if (game.phase !== 'service' && game.phase !== 'closing') persist(); refreshTitle(); $('hud').style.display = 'none'; $('title').classList.add('show'); };
+  document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => { b.closest('.modal').classList.remove('show'); fridgeList = null; });
+
+  function togglePause(force) {
+    if (mode !== 'play') return;
+    paused = force ?? !paused;
+    $('pause').classList.toggle('show', paused);
+  }
+
+  function openShop(tab) {
+    if (game.phase !== 'prep') return;
+    UI.renderShop(game, tab, onBuy, onFire);
+    $('shop').classList.add('show');
+  }
+  function onBuy(kind, id) {
+    const err = game.buy(kind, id);
+    if (err) { UI.toast(err); A.sfx('error'); }
+    else { persist(); UI.renderRecipes(game); }
+    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire);
+  }
+  function onFire(id) {
+    const s = game.staffList.find(x => x.id === id);
+    if (!s || !confirm(`Let ${s.name} go?`)) return;
+    game.fire(id); persist();
+    UI.renderShop(game, $('shop').dataset.tab, onBuy, onFire);
+  }
+  function persist() { store.set(SAVE_KEY, JSON.stringify(game.save())); }
+
+  // ---------------------------------------------------------------- input
+  const keys = new Set();
+  const touchVec = { x: 0, z: 0 };
+  addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if (fridgeList && /^[1-9]$/.test(k)) { const ing = fridgeList[+k - 1]; if (ing) pickIngredient(ing); return; }
+    if (k === 'escape') {
+      const open = [...document.querySelectorAll('.modal.show')].filter(m => m.id !== 'title');
+      if (open.length) { open.forEach(m => m.classList.remove('show')); fridgeList = null; paused = false; return; }
+      togglePause(); return;
+    }
+    if (mode !== 'play' || paused) return;
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { keys.add(k); e.preventDefault(); }
+    if ((k === 'e' || k === ' ') && !e.repeat) { e.preventDefault(); act(); }
+    if (k === 'r') $('bookbtn').click();
+    if (k === 'f' && game.workers.length) $('speed').click();
+    if (k === 'enter' && game.phase === 'prep' && !document.querySelector('.modal.show')) $('openbtn').click();
+  });
+  addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+  addEventListener('blur', () => keys.clear());
+
+  function act(explicit) {
+    A.initAudio();
+    if (mode !== 'play' || paused || fridgeList) return;
+    const t = explicit || target;
+    if (!t) return;
+    const r = game.interact(game.player, t);
+    if (r && r.menu === 'fridge') { fridgeList = UI.openFridge(game, pickIngredient); return; }
+    if (typeof r === 'string') { world.floatText(game.player.x, game.player.z, r, '#ffe1d6', true); A.sfx('error'); }
+  }
+  function pickIngredient(ing) {
+    $('fridge').classList.remove('show');
+    fridgeList = null;
+    const r = game.interact(game.player, game.station('fridge'), ing);
+    if (typeof r === 'string') { world.floatText(game.player.x, game.player.z, r, '#ffe1d6', true); A.sfx('error'); }
+  }
+
+  // click / tap to walk and use
+  canvas.addEventListener('pointerdown', e => {
+    A.initAudio();
+    if (mode !== 'play' || paused || fridgeList) return;
+    const hits = world.pick(e.clientX, e.clientY);
+    const t = pickTarget(hits);
+    const P = game.player;
+    if (t) {
+      if (reachable(P, t)) { act(t); return; }
+      const goal = t.kind === 'party' ? { x: t.party.guests[0].x, z: t.party.guests[0].z - 0.7 } : t;
+      const path = game.pathTo(P, goal);
+      if (path) { P.path = path.length ? path : null; P.onArrive = () => act(t); if (!path.length) act(t); }
+      return;
+    }
+    const f = hits[hits.length - 1];
+    if (f && f.z < C.D && f.x > 0 && f.x < C.W) { P.onArrive = null; game.walkTo(P, { x: f.x, z: f.z }); }
+  });
+
+  function reachable(P, t) {
+    if (t.kind === 'party') { const gu = t.party.guests[0]; return Math.hypot(gu.x - P.x, gu.z - P.z) < 1.6; }
+    return game.reach(P, t);
+  }
+
+  function pickTarget(hits) {
+    const [top, floor] = hits;
+    if (floor) for (const p of game.parties) if (p.state === 'waiting' && !p.led) for (const gu of p.guests) if (Math.hypot(gu.x - floor.x, gu.z - floor.z) < 0.6) return { kind: 'party', party: p };
+    for (const h of [top, floor]) {
+      if (!h) continue;
+      const cx = Math.floor(h.x), cz = Math.floor(h.z);
+      const s = game.stations.find(s => s.x === cx && s.z === cz);
+      if (s) return s;
+      const t = game.tables.find(t => t.owned && (t.cells.some(c => c.x === cx && c.z === cz) || t.chairs.some(c => c.x === cx && c.z === cz)));
+      if (t) return t;
+    }
+    return null;
+  }
+
+  // touch stick
+  if (matchMedia('(pointer: coarse)').matches) {
+    $('touch').style.display = 'block';
+    const stick = $('stick'), knob = stick.querySelector('i');
+    let id = null;
+    const move = e => {
+      const r = stick.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy), max = r.width / 2;
+      if (d > max) { dx = dx / d * max; dy = dy / d * max; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      touchVec.x = Math.abs(dx) > 8 ? dx / max : 0; touchVec.z = Math.abs(dy) > 8 ? dy / max : 0;
+    };
+    stick.addEventListener('pointerdown', e => { id = e.pointerId; stick.setPointerCapture(id); move(e); });
+    stick.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+    const end = () => { id = null; knob.style.transform = ''; touchVec.x = touchVec.z = 0; };
+    stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+    $('actbtn').addEventListener('pointerdown', e => { e.preventDefault(); act(); });
+  }
+
+  addEventListener('resize', () => world.resize(innerWidth, innerHeight));
+
+  // ---------------------------------------------------------------- events from the simulation
+  function handleEvents() {
+    for (const e of game.events) {
+      if (e.type === 'sfx') A.sfx(e.name);
+      else if (e.type === 'float') world.floatText(e.x, e.z, e.text, e.color, e.small);
+      else if (e.type === 'toast') UI.toast(e.text);
+      else if (e.type === 'goal') UI.toast(`🎯 ${e.goal.text} <b>+$${e.goal.reward}</b>`, 'goal');
+      else if (e.type === 'win') setTimeout(() => $('win').classList.add('show'), 600);
+      else if (e.type === 'summary') {
+        A.sfx('close');
+        speed = 1;
+        persist();
+        UI.renderSummary(game, () => { $('summary').classList.remove('show'); game.phase = 'prep'; game.buildWorld(); persist(); openShop('menu'); });
+      }
+    }
+    game.events.length = 0;
+  }
+
+  // ---------------------------------------------------------------- demo / screenshot mode (?demo=1)
+  if (params.has('demo')) {
+    game = new Game(demoSave(), { seed: 7 });
+    $('title').classList.remove('show'); $('hud').style.display = 'block'; mode = 'play';
+    game.startDay();
+    const secs = +(params.get('demo')) || 60;
+    for (let t = 0; t < secs; t += 1 / 30) game.update(1 / 30);
+    game.events.length = 0;
+    UI.renderRecipes(game);
+  }
+  // screenshot helpers: ?ui=shop | summary | fridge
+  if (params.get('ui')) {
+    $('title').classList.remove('show'); $('hud').style.display = 'block'; mode = 'play';
+    const ui = params.get('ui');
+    if (ui === 'shop') { game.money = 420; openShop(params.get('tab') || 'menu'); }
+    if (ui === 'fridge') { game.startDay(); fridgeList = UI.openFridge(game, pickIngredient); }
+    if (ui === 'summary') {
+      game = new Game(demoSave(), { seed: 3 }); game.startDay();
+      while (game.phase !== 'summary') game.update(1 / 30);
+      game.events = game.events.filter(e => e.type === 'summary');
+    }
+  }
+
+  // ---------------------------------------------------------------- loop
+  $('loading').style.display = 'none';
+  let last = performance.now(), time = 0;
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    time += dt;
+    const P = game.player;
+    let ix = 0, iz = 0;
+    if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+    if (keys.has('d') || keys.has('arrowright')) ix += 1;
+    if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+    ix += touchVec.x; iz += touchVec.z;
+    P.input = mode === 'play' && !paused && !fridgeList ? { x: ix, z: iz } : null;
+    if (P.input && (ix || iz)) P.onArrive = null;
+    const modalUp = paused || fridgeList || $('shop').classList.contains('show') || $('summary').classList.contains('show');
+    if (!modalUp || game.phase === 'prep') {
+      let rem = dt * (mode === 'play' && !paused ? speed : 1);
+      if (mode !== 'play') { game.player.input = null; }
+      while (rem > 1e-6) { const s = Math.min(rem, 1 / 30); game.update(s); rem -= s; }
+    }
+    handleEvents();
+    target = mode === 'play' && !P.path ? game.targetNear(P) : null;
+    UI.setHint(target ? UI.hintFor(game, target) : null);
+    world.render(game, time, dt, target);
+    if (mode === 'play') { UI.updateHUD(game, { speed }); UI.updateTips(game); }
+    if ($('title').classList.contains('show')) prev.render(time);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__ready = true;
+}
+
+function loadSave() {
+  try { const s = JSON.parse(store.get(SAVE_KEY) || 'null'); return s && s.v === 1 ? s : null; } catch { return null; }
+}
+
+async function loadSkin() {
+  const url = store.get(SKIN_KEY);
+  if (url) {
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      return canvasFromImage(img);
+    } catch { /* fall through to the default */ }
+  }
+  return defaultPlayerSkin();
+}
+
+function setupPreview(canvas) {
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  r.setSize(canvas.clientWidth || 300, canvas.clientHeight || 300, false);
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x886655, 2.2));
+  const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(2, 3, 4); scene.add(dl);
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+  cam.position.set(0, 1.2, 4.7); cam.lookAt(0, 1.02, 0);
+  let ch = null;
+  return {
+    set(skin) {
+      if (ch) scene.remove(ch);
+      ch = buildCharacter(skin, { toque: true });
+      scene.add(ch);
+    },
+    render(t) {
+      if (!ch) return;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (w && (canvas.width !== Math.floor(w * r.getPixelRatio()))) { r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+      ch.rotation.y = Math.sin(t * 0.8) * 0.9;
+      animateCharacter(ch, t, { moving: Math.sin(t * 0.5) > 0.3 });
+      r.render(scene, cam);
+    },
+  };
+}
+
+function demoSave() {
+  return {
+    v: 1, money: 2400, day: 9, rep: 4.2, owned: ['board2', 'stove1', 'grill2', 'fryer2', 'pass4', 't4', 't5', 't6', 't7', 'plants', 'lamps', 'menuboard', 'shelves', 'jukebox', 'timers', 'chopper', 'signage'],
+    counts: { plates: 3, training: 1 }, menu: ['burger', 'fries', 'drink', 'cheeseburger', 'salad', 'combo', 'deluxe', 'soup', 'pasta'],
+    goalIndex: 6, stats: { served: 220, bestDay: 640, handsOffBest: 0, days: 8, totalEarned: 3000 },
+    staff: [{ id: 'd1', role: 'host', name: 'Rosa', seed: 11 }, { id: 'd2', role: 'waiter', name: 'Kai', seed: 22 }, { id: 'd3', role: 'washer', name: 'Gus', seed: 33 },
+      { id: 'd4', role: 'cook', name: 'Mina', seed: 44 }, { id: 'd5', role: 'cook', name: 'Theo', seed: 55 }],
+  };
+}

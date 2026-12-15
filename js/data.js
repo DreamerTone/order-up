@@ -1,0 +1,203 @@
+// All game content in one place: ingredients, processes, dishes, shop catalogue, kitchen layout.
+// Pure data (no three.js) so the simulation can run headless in tests.
+
+export const SERVICE_SECONDS = 300;      // one day of service (real seconds), 11:00 -> 21:00
+export const OPEN_HOUR = 11, CLOSE_HOUR = 21;
+export const START_MONEY = 150;
+export const START_PLATES = 6;
+
+// Fridge ingredients and their cost per unit.
+export const INGREDIENTS = {
+  bun:       { name: 'Bun',          cost: 0.4 },
+  patty_raw: { name: 'Beef patty',   cost: 1.0 },
+  cheese:    { name: 'Cheese',       cost: 0.3 },
+  lettuce:   { name: 'Lettuce',      cost: 0.3 },
+  tomato:    { name: 'Tomato',       cost: 0.3 },
+  potato:    { name: 'Potato',       cost: 0.25 },
+  pasta_raw: { name: 'Spaghetti',    cost: 0.5 },
+  steak_raw: { name: 'Steak',        cost: 3.5 },
+  fish_raw:  { name: 'Cod fillet',   cost: 2.0 },
+  dough:     { name: 'Pizza dough',  cost: 0.6 },
+};
+
+// Every item that can exist, with its display name and 3D model key.
+export const ITEMS = {
+  bun: { name: 'Bun', model: 'bun' },
+  patty_raw: { name: 'Raw patty', model: 'patty_raw' },
+  patty_cooked: { name: 'Cooked patty', model: 'patty_cooked' },
+  cheese: { name: 'Cheese', model: 'cheese' },
+  lettuce: { name: 'Lettuce', model: 'lettuce' },
+  lettuce_chopped: { name: 'Chopped lettuce', model: 'lettuce_chopped' },
+  tomato: { name: 'Tomato', model: 'tomato' },
+  tomato_chopped: { name: 'Sliced tomato', model: 'tomato_chopped' },
+  potato: { name: 'Potato', model: 'potato' },
+  fries_raw: { name: 'Cut potatoes', model: 'fries_raw' },
+  fries: { name: 'Fries', model: 'fries' },
+  pasta_raw: { name: 'Dry spaghetti', model: 'pasta_raw' },
+  pasta_cooked: { name: 'Spaghetti', model: 'pasta_cooked' },
+  steak_raw: { name: 'Raw steak', model: 'steak_raw' },
+  steak_cooked: { name: 'Steak', model: 'steak_cooked' },
+  fish_raw: { name: 'Raw cod', model: 'fish_raw' },
+  fish_fried: { name: 'Fried cod', model: 'fish_fried' },
+  dough: { name: 'Pizza dough', model: 'dough' },
+  pizza: { name: 'Pizza', model: 'pizza' },
+  soup: { name: 'Tomato soup', model: 'soup' },
+  drink: { name: 'Soda', model: 'drink' },
+  burnt: { name: 'Burnt mess', model: 'patty_burnt' },
+};
+
+export const CHOP_TIME = 2.4;   // seconds of work per item
+export const WASH_TIME = 1.8;   // seconds of work per plate
+export const SODA_TIME = 2.5;
+
+// Station processes. Cooking items burn if left `burn` seconds after they are done.
+export const CHOP = { lettuce: 'lettuce_chopped', tomato: 'tomato_chopped', potato: 'fries_raw' };
+export const COOK = {
+  grill: { patty_raw: ['patty_cooked', 7], steak_raw: ['steak_cooked', 10] },
+  fryer: { fries_raw: ['fries', 6], fish_raw: ['fish_fried', 8] },
+  stove: { pasta_raw: ['pasta_cooked', 8], tomato_chopped: ['soup', 9] },
+};
+export const BURN_AFTER = 7;          // seconds past done before it burns (without Smart Timers)
+export const PIZZA_PARTS = ['dough', 'tomato_chopped', 'cheese'];
+export const PIZZA_TIME = 11;
+
+// Dishes: a plate holding exactly `parts` (order doesn't matter) is that dish.
+export const DISHES = {
+  burger:       { name: 'Burger',         price: 8,  parts: ['bun', 'patty_cooked'], start: true },
+  fries:        { name: 'Fries',          price: 4,  parts: ['fries'], start: true },
+  drink:        { name: 'Soda',           price: 3,  parts: [], drink: true, start: true },
+  cheeseburger: { name: 'Cheeseburger',   price: 10, parts: ['bun', 'patty_cooked', 'cheese'], cost: 60 },
+  salad:        { name: 'Garden Salad',   price: 7,  parts: ['lettuce_chopped', 'tomato_chopped'], cost: 90 },
+  combo:        { name: 'Burger & Fries', price: 13, parts: ['bun', 'patty_cooked', 'fries'], cost: 140 },
+  deluxe:       { name: 'Deluxe Burger',  price: 16, parts: ['bun', 'patty_cooked', 'cheese', 'lettuce_chopped', 'tomato_chopped'], cost: 260 },
+  pasta:        { name: 'Spaghetti Pomodoro', price: 13, parts: ['pasta_cooked', 'tomato_chopped'], cost: 220, needs: 'stove' },
+  soup:         { name: 'Tomato Soup',    price: 9,  parts: ['soup'], cost: 160, needs: 'stove' },
+  fishchips:    { name: 'Fish & Chips',   price: 17, parts: ['fish_fried', 'fries'], cost: 280 },
+  steak:        { name: 'Steak Frites',   price: 24, parts: ['steak_cooked', 'fries'], cost: 380 },
+  pizza:        { name: 'Margherita Pizza', price: 19, parts: ['pizza'], cost: 320, needs: 'oven' },
+};
+export const DISH_ORDER = ['burger', 'fries', 'drink', 'cheeseburger', 'salad', 'combo', 'deluxe', 'soup', 'pasta', 'fishchips', 'steak', 'pizza'];
+
+// Which raw ingredient + process makes each component (used by cook AI and hints).
+export const COMPONENT_SOURCE = {
+  bun: { ing: 'bun' }, cheese: { ing: 'cheese' },
+  patty_cooked: { ing: 'patty_raw', cook: 'grill' },
+  steak_cooked: { ing: 'steak_raw', cook: 'grill' },
+  lettuce_chopped: { ing: 'lettuce', chop: true },
+  tomato_chopped: { ing: 'tomato', chop: true },
+  fries: { ing: 'potato', chop: true, cook: 'fryer' },
+  fish_fried: { ing: 'fish_raw', cook: 'fryer' },
+  pasta_cooked: { ing: 'pasta_raw', cook: 'stove' },
+  soup: { ing: 'tomato', chop: true, cook: 'stove' },
+  pizza: { pizza: true },
+};
+
+// ------------------------------------------------------------------ kitchen & dining layout
+// Grid cells are 1 m. x: 0..W-1 left->right, z: 0..D-1 back->front. Stations face +z (their access cell is z+1)
+// unless `face` says otherwise. `own` = owned at start; others are bought in the shop (slot shown greyed).
+export const W = 16, D = 13;
+export const DOOR = { x: 14, z: 12 };          // door cell in the front wall (guests spawn outside)
+export const WAIT_SPOT = { x: 13.5, z: 10.6 }; // queue starts here
+
+export const STATIONS = [
+  { id: 'fridge',  type: 'fridge',  x: 0,  z: 0, own: true },
+  { id: 'counter1', type: 'counter', x: 1, z: 0, own: true },
+  { id: 'board1',  type: 'board',   x: 2,  z: 0, own: true },
+  { id: 'board2',  type: 'board',   x: 3,  z: 0, price: 150, label: '2nd Cutting Board' },
+  { id: 'stove1',  type: 'stove',   x: 4,  z: 0, price: 380, label: 'Stove' },
+  { id: 'grill1',  type: 'grill',   x: 5,  z: 0, own: true },
+  { id: 'grill2',  type: 'grill',   x: 6,  z: 0, price: 300, label: '2nd Grill' },
+  { id: 'fryer1',  type: 'fryer',   x: 7,  z: 0, own: true },
+  { id: 'fryer2',  type: 'fryer',   x: 8,  z: 0, price: 260, label: '2nd Fryer' },
+  { id: 'oven1',   type: 'oven',    x: 9,  z: 0, price: 650, label: 'Pizza Oven' },
+  { id: 'counter2', type: 'counter', x: 10, z: 0, own: true },
+  { id: 'sink',    type: 'sink',    x: 11, z: 0, own: true },
+  { id: 'dishmachine', type: 'dishmachine', x: 12, z: 0, price: 800, label: 'Dish Machine', auto: true },
+  { id: 'trash',   type: 'trash',   x: 13, z: 0, own: true },
+  { id: 'chopper', type: 'chopper', x: 0,  z: 2, face: 'east', price: 450, label: 'Auto-Chopper', auto: true },
+  // the pass line (z=3): kitchen side reaches from z=2, dining side from z=4
+  { id: 'rack',    type: 'rack',    x: 1,  z: 3, own: true, face: 'both' },
+  { id: 'counter3', type: 'counter', x: 2, z: 3, own: true, face: 'both' },
+  { id: 'counter4', type: 'counter', x: 3, z: 3, own: true, face: 'both' },
+  { id: 'pass1',   type: 'pass',    x: 4,  z: 3, own: true, face: 'both' },
+  { id: 'pass2',   type: 'pass',    x: 5,  z: 3, own: true, face: 'both' },
+  { id: 'pass3',   type: 'pass',    x: 6,  z: 3, own: true, face: 'both' },
+  { id: 'pass4',   type: 'pass',    x: 7,  z: 3, price: 120, label: 'Extra Pass Space', face: 'both' },
+  { id: 'counter5', type: 'counter', x: 8, z: 3, own: true, face: 'both' },
+  { id: 'soda',    type: 'soda',    x: 9,  z: 3, own: true, face: 'both' },
+];
+// cells left open in the pass line so people can walk between kitchen and dining room
+export const PASS_GAPS = [{ x: 0, z: 3 }, { x: 10, z: 3 }, { x: 11, z: 3 }];
+
+// Tables: x,z = top-left cell; seats = 2 (1x1 table, chairs east/west) or 4 (2x1 table, chairs N/S).
+export const TABLES = [
+  { id: 't1', seats: 2, x: 2,  z: 6,  own: true },
+  { id: 't2', seats: 2, x: 5,  z: 6,  own: true },
+  { id: 't3', seats: 4, x: 8,  z: 6,  own: true },
+  { id: 't4', seats: 2, x: 2,  z: 9,  price: 220 },
+  { id: 't5', seats: 4, x: 5,  z: 9,  price: 380 },
+  { id: 't6', seats: 4, x: 8,  z: 9,  price: 420 },
+  { id: 't7', seats: 2, x: 11, z: 6,  price: 300 },
+  { id: 't8', seats: 4, x: 1,  z: 11, price: 520, face: 'wall' },
+];
+
+export const DECOR = [
+  { id: 'plants', label: 'Potted Plants', price: 120, appeal: 0.06, desc: 'Greenery in the corners.' },
+  { id: 'lamps', label: 'Pendant Lamps', price: 200, appeal: 0.08, desc: 'Warm light over every table.' },
+  { id: 'menuboard', label: 'Chalk Menu Board', price: 150, appeal: 0.05, desc: 'Guests decide faster (browse time -30%).' },
+  { id: 'shelves', label: 'Pantry Shelves', price: 160, appeal: 0.05, desc: 'Jars and colour on the walls.' },
+  { id: 'jukebox', label: 'Music', price: 260, appeal: 0.08, desc: 'Background music: guests wait longer (+15% patience).' },
+];
+
+export const STAFF = {
+  host:   { name: 'Host',        wage: 25, desc: 'Greets guests at the door and seats them.', color: '#c84b3a' },
+  waiter: { name: 'Waiter',      wage: 35, desc: 'Takes orders, runs food from the pass, clears tables.', color: '#2c7a7b' },
+  washer: { name: 'Dishwasher',  wage: 25, desc: 'Keeps clean plates on the rack.', color: '#6b7280' },
+  cook:   { name: 'Line Cook',   wage: 50, desc: 'Cooks tickets from start to finish and puts plates on the pass.', color: '#e8e2d0' },
+};
+export const MAX_STAFF = { host: 1, waiter: 3, washer: 2, cook: 3 };
+
+export const AUTOMATION = [
+  { id: 'tablets', label: 'Table Tablets', price: 550, desc: 'Guests order on a tablet: tickets print in the kitchen by themselves.' },
+  { id: 'timers', label: 'Smart Timers', price: 480, desc: 'Grills, fryers and the stove hold food at perfect. Nothing burns.' },
+  { id: 'chopper', label: 'Auto-Chopper', price: 450, desc: 'Drop veg in, it chops itself (3 at a time).', station: 'chopper' },
+  { id: 'dishmachine', label: 'Dish Machine', price: 800, desc: 'Load dirty plates, it washes the whole rack in 6 s.', station: 'dishmachine' },
+  { id: 'supplier', label: 'Wholesale Supplier', price: 650, desc: 'Ingredients cost 35% less.' },
+  { id: 'robo_runner', label: 'Robo-Runner', price: 1400, desc: 'A robot that carries finished plates to tables. No wage.' },
+  { id: 'robo_chef', label: 'Robo-Chef', price: 2600, desc: 'A robot line cook. Slower than a person, never tired, no wage.' },
+];
+
+export const UPGRADES = [
+  { id: 'plates', label: '+4 Plates', price: 60, repeat: 4, desc: 'More clean plates before someone has to wash up.' },
+  { id: 'shoes', label: 'Non-slip Shoes', price: 180, desc: 'You move 20% faster.' },
+  { id: 'knife', label: 'Chef\'s Knife', price: 140, desc: 'Chopping is 40% faster (everyone).' },
+  { id: 'sponge', label: 'Steel Sponge', price: 120, desc: 'Washing is 40% faster (everyone).' },
+  { id: 'training', label: 'Staff Training', price: 300, repeat: 3, desc: 'All staff work and walk 15% faster per level.' },
+  { id: 'signage', label: 'Street Sign', price: 350, desc: 'More people notice you: +20% guests.' },
+];
+
+// Goals: shown one at a time, paid when done. The last one is the Golden Spoon (the ending).
+export const GOALS = [
+  { id: 'serve1', text: 'Serve your first guest', test: s => s.stats.served >= 1, reward: 20 },
+  { id: 'serve10', text: 'Serve 10 guests', test: s => s.stats.served >= 10, reward: 40 },
+  { id: 'recipe', text: 'Add a new dish to the menu', test: s => s.menu.length > 3, reward: 50 },
+  { id: 'hire', text: 'Hire your first staff member', test: s => s.staffCount() >= 1, reward: 60 },
+  { id: 'day300', text: 'Make $300 in one day', test: s => s.stats.bestDay >= 300, reward: 100 },
+  { id: 'tables5', text: 'Have 5 tables', test: s => s.tables.filter(t => t.owned).length >= 5, reward: 120 },
+  { id: 'rep4', text: 'Reach a 4-star reputation', test: s => s.rep >= 4, reward: 150 },
+  { id: 'auto', text: 'Buy your first automation', test: s => AUTOMATION.some(a => s.owned.has(a.id)), reward: 150 },
+  { id: 'menu8', text: 'Offer 8 dishes', test: s => s.menu.length >= 8, reward: 250 },
+  { id: 'day1000', text: 'Make $1,000 in one day', test: s => s.stats.bestDay >= 1000, reward: 300 },
+  { id: 'handsoff', text: 'Serve 25 guests in a day without cooking yourself', test: s => s.stats.handsOffBest >= 25, reward: 400 },
+  { id: 'golden', text: 'Win the Golden Spoon: 4.7 stars and $2,000 in a day', test: s => s.rep >= 4.7 && s.stats.bestDay >= 2000, reward: 1000, final: true },
+];
+
+export const REVIEWS = {
+  5: ['Best burger in town. Fight me.', 'Fast, hot, perfect. Coming back tomorrow.', 'The chef waved at us. 10/10.', 'I would marry these fries.'],
+  4: ['Really good, a little wait.', 'Lovely spot, friendly staff.', 'Solid food, will return.'],
+  3: ['Fine. The food was fine.', 'Took a while but it was okay.', 'Decent, nothing special.'],
+  2: ['We waited forever.', 'Cold by the time it came.', 'The place needs more hands.'],
+  1: ['Walked out hungry.', 'Nobody even took our order!', 'Never again.'],
+};
+
+export const FIRST_NAMES = ['Ava', 'Ben', 'Cleo', 'Dev', 'Eli', 'Fern', 'Gus', 'Hana', 'Ivo', 'June', 'Kai', 'Lou', 'Mina', 'Noor', 'Otis', 'Pia', 'Quin', 'Rosa', 'Sol', 'Theo', 'Uma', 'Vic', 'Wren', 'Yuki', 'Zed'];

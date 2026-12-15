@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Order Up!</title>
+<meta name="description" content="A 3D restaurant sim in your browser: cook every dish yourself, then hire staff and automate your way to the Golden Spoon.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍔</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&family=Shrikhand&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+:root {
+  --ink: #2a1f1a; --cream: #fff4dc; --paper: #fffaf0; --wine: #7a1f2b; --wine2: #9b2c3a; --mustard: #ffd166; --teal: #2c7a7b;
+  --green: #4caf6e; --red: #e5484d; --muted: #8a7a6a; --line: #e6d6bb; --shadow: 0 6px 0 rgba(0,0,0,.18), 0 12px 30px rgba(0,0,0,.25);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1f1a; color: var(--ink); font-family: Rubik, system-ui, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#overlay { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+button { font: inherit; cursor: pointer; border: 0; }
+.display { font-family: Shrikhand, Georgia, serif; font-weight: 400; letter-spacing: .5px; }
+
+/* world bubbles */
+.bubble { position: absolute; left: 0; top: 0; background: var(--paper); border-radius: 12px; padding: 4px 8px; font-weight: 700; font-size: 15px; white-space: nowrap;
+  box-shadow: 0 3px 0 rgba(0,0,0,.2); text-align: center; will-change: transform; }
+.bubble::after { content: ''; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); border: 6px solid transparent; border-bottom: 0; border-top-color: var(--paper); }
+.bubble.mini { font-size: 13px; padding: 2px 6px; border-radius: 9px; }
+.bubble.dim { opacity: .75; }
+.bubble.call { background: var(--mustard); animation: bob 1s ease-in-out infinite; }
+.bubble.call::after { border-top-color: var(--mustard); }
+.bubble.warn { background: #ffb4a8; } .bubble.warn::after { border-top-color: #ffb4a8; }
+.bubble.ok { background: #c9f2d4; } .bubble.ok::after { border-top-color: #c9f2d4; }
+.bubble.flash { animation: flash .35s steps(2) infinite; }
+.bubble .bar { width: 46px; height: 6px; border-radius: 3px; background: rgba(0,0,0,.15); margin: 3px auto 1px; overflow: hidden; }
+.bubble .bar i { display: block; height: 100%; border-radius: 3px; }
+.bubble .ticket span { font-size: 19px; margin: 0 1px; }
+.bubble .ticket span.done { opacity: .3; filter: grayscale(1); }
+@keyframes bob { 50% { margin-top: -4px; } }
+@keyframes flash { 50% { background: #ffb4a8; } }
+.float { position: absolute; left: 0; top: 0; font-weight: 800; font-size: 20px; text-shadow: 0 2px 0 rgba(0,0,0,.45); pointer-events: none; }
+.float.small { font-size: 14px; }
+
+/* HUD */
+#hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+#hud > * { pointer-events: auto; }
+.chip { background: var(--paper); border-radius: 14px; box-shadow: var(--shadow); padding: 8px 14px; }
+#hud-left { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; align-items: stretch; }
+#day { font-family: Shrikhand, serif; font-size: 20px; color: var(--wine); }
+#clock { font-weight: 800; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+#clock .sun { width: 90px; height: 8px; border-radius: 4px; background: #eadbc0; overflow: hidden; }
+#clock .sun i { display: block; height: 100%; background: linear-gradient(90deg, #ffd166, #f4845f, #7a1f2b); }
+#hud-right { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; align-items: stretch; }
+#money { font-weight: 800; font-size: 22px; color: #2f7a43; min-width: 96px; text-align: right; }
+#rep { font-size: 16px; color: #e0a100; letter-spacing: 1px; display: flex; align-items: center; gap: 6px; }
+#rep b { color: var(--ink); font-size: 14px; }
+.iconbtn { background: var(--paper); border-radius: 12px; box-shadow: var(--shadow); width: 42px; font-size: 19px; }
+.iconbtn:active { transform: translateY(2px); }
+#goal { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: min(440px, 44vw); font-size: 14px; display: flex; gap: 8px; align-items: center; }
+#goal .lbl { background: var(--wine); color: var(--cream); font-weight: 800; font-size: 11px; padding: 3px 7px; border-radius: 7px; text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; }
+#goal .rw { color: #2f7a43; font-weight: 800; white-space: nowrap; }
+#bottom { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
+#held { font-weight: 700; display: none; }
+#hint { font-weight: 700; background: rgba(42,31,26,.88); color: var(--cream); }
+#hint kbd, .kbd { display: inline-block; background: var(--mustard); color: var(--ink); border-radius: 6px; padding: 0 7px; font: 800 13px Rubik, sans-serif; box-shadow: 0 2px 0 rgba(0,0,0,.3); margin-right: 6px; }
+#hint .why { color: #ffb4a8; }
+#tips { position: absolute; left: 12px; bottom: 14px; max-width: 300px; font-size: 14px; line-height: 1.35; display: none; }
+#tips b { color: var(--wine); }
+#recipes { position: absolute; right: 12px; bottom: 14px; width: 270px; max-height: 52vh; overflow: auto; font-size: 13px; display: none; }
+#recipes h3 { margin: 0 0 6px; font-family: Shrikhand, serif; font-weight: 400; color: var(--wine); font-size: 18px; }
+#recipes .r { padding: 5px 0; border-top: 1px dashed var(--line); }
+#recipes .r b { font-size: 14px; }
+#recipes .r small { color: var(--muted); display: block; }
+#prepbar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: none; gap: 10px; }
+#toasts { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
+.toast { background: var(--ink); color: var(--cream); padding: 8px 16px; border-radius: 12px; font-weight: 700; box-shadow: var(--shadow); animation: toastIn .25s ease-out; }
+.toast.goal { background: var(--mustard); color: var(--ink); }
+@keyframes toastIn { from { transform: translateY(-10px); opacity: 0; } }
+#speed { display: none; }
+
+/* buttons */
+.btn { background: var(--wine); color: var(--cream); font-weight: 800; border-radius: 14px; padding: 12px 22px; font-size: 17px; box-shadow: 0 5px 0 #4b1119, 0 10px 24px rgba(0,0,0,.25); }
+.btn:active { transform: translateY(3px); box-shadow: 0 2px 0 #4b1119; }
+.btn.alt { background: var(--paper); color: var(--ink); box-shadow: 0 5px 0 #c8b593, 0 10px 24px rgba(0,0,0,.2); }
+.btn.go { background: #2f7a43; box-shadow: 0 5px 0 #1b4d29, 0 10px 24px rgba(0,0,0,.25); }
+.btn.small { padding: 7px 12px; font-size: 14px; border-radius: 10px; box-shadow: 0 3px 0 #4b1119; }
+.btn.small.alt { box-shadow: 0 3px 0 #c8b593; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* modals */
+.modal { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(30,20,15,.55); backdrop-filter: blur(3px); z-index: 20; padding: 16px; }
+.modal.show { display: flex; }
+.card { background: var(--paper); border-radius: 22px; box-shadow: var(--shadow); padding: 22px 24px; max-width: 760px; width: 100%; max-height: calc(100vh - 32px); overflow: auto; position: relative; }
+.card h2 { font-family: Shrikhand, serif; font-weight: 400; color: var(--wine); margin: 0 0 4px; font-size: 32px; }
+.card .sub { color: var(--muted); margin: 0 0 14px; }
+.x { position: absolute; top: 12px; right: 14px; background: none; font-size: 22px; color: var(--muted); }
+
+/* title */
+#title { background: radial-gradient(circle at 50% 40%, rgba(122,31,43,.55) 0%, rgba(60,14,22,.82) 70%, rgba(30,8,12,.92) 100%); backdrop-filter: blur(2px); }
+#title .card { max-width: 860px; display: grid; grid-template-columns: 1.1fr 1fr; gap: 22px; background: var(--cream); }
+#title h1 { font-family: Shrikhand, serif; font-weight: 400; color: var(--wine); font-size: 64px; margin: 0; line-height: 1; transform: rotate(-4deg); text-shadow: 3px 3px 0 var(--mustard); }
+#title .tag { font-size: 16px; color: var(--ink); margin: 14px 0 18px; line-height: 1.45; }
+#title .row { display: flex; gap: 10px; flex-wrap: wrap; }
+#title .keys { color: var(--muted); font-size: 13px; margin-top: 16px; line-height: 1.7; }
+#skinpanel { background: var(--paper); border-radius: 16px; padding: 14px; border: 2px dashed var(--line); }
+#skinpanel h3 { margin: 0 0 8px; font-size: 16px; }
+#skinprev { width: 100%; aspect-ratio: 1 / 1; max-height: 230px; display: block; border-radius: 12px; background: linear-gradient(#f4e6cc, #e8d2ad); }
+.field { display: flex; gap: 6px; margin-top: 10px; }
+.field input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border-radius: 10px; border: 2px solid var(--line); background: #fff; }
+#skinmsg { font-size: 13px; color: var(--muted); min-height: 18px; margin-top: 8px; }
+#skinmsg.err { color: var(--red); }
+.filebtn { position: relative; overflow: hidden; display: inline-block; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+/* fridge */
+#fridge .card { max-width: 520px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.ing { background: #fff; border: 2px solid var(--line); border-radius: 14px; padding: 10px; text-align: left; display: flex; flex-direction: column; gap: 2px; }
+.ing:hover { border-color: var(--wine); }
+.ing .n { font-weight: 800; } .ing .c { color: var(--muted); font-size: 13px; }
+.ing .k { align-self: flex-end; margin-top: -22px; }
+
+/* shop */
+#shop .card { max-width: 900px; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.tab { background: #f1e5cf; border-radius: 10px; padding: 8px 14px; font-weight: 700; }
+.tab.on { background: var(--wine); color: var(--cream); }
+.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.item { background: #fff; border: 2px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.item .top { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.item .t { font-weight: 800; font-size: 16px; }
+.item .p { font-weight: 800; color: #2f7a43; white-space: nowrap; }
+.item .d { color: #5c4f44; font-size: 13px; line-height: 1.35; flex: 1; }
+.item.owned { background: #f3fbf5; border-color: #bfe3c9; }
+.item .tag2 { font-size: 12px; font-weight: 800; color: #2f7a43; }
+.shopbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
+.wallet { font-weight: 800; font-size: 22px; color: #2f7a43; }
+
+/* summary */
+.stats { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; font-size: 16px; margin: 10px 0; }
+.stats .neg { color: var(--red); } .stats .pos { color: #2f7a43; }
+.stats .tot { border-top: 2px solid var(--ink); padding-top: 6px; font-weight: 800; font-size: 19px; }
+.reviews { display: grid; gap: 8px; margin: 12px 0; }
+.review { background: #fff; border-radius: 12px; padding: 8px 12px; border: 2px solid var(--line); font-size: 14px; }
+.review .s { color: #e0a100; }
+.sumgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+/* touch controls */
+#touch { position: fixed; inset: auto 0 0 0; height: 0; display: none; }
+#stick { position: fixed; left: 26px; bottom: 26px; width: 120px; height: 120px; border-radius: 50%; background: rgba(255,250,240,.25); border: 2px solid rgba(255,250,240,.5); }
+#stick i { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,250,240,.85); }
+#actbtn { position: fixed; right: 26px; bottom: 34px; width: 86px; height: 86px; border-radius: 50%; background: var(--mustard); font-weight: 800; font-size: 18px; box-shadow: var(--shadow); }
+
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #5b1520; color: var(--cream); z-index: 50; font-family: Shrikhand, serif; font-size: 34px; }
+#loading .lb { width: 220px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.2); overflow: hidden; }
+#loading .lb i { display: block; height: 100%; width: 0; background: var(--mustard); transition: width .2s; }
+
+@media (max-width: 760px) {
+  #title .card { grid-template-columns: 1fr; }
+  #title h1 { font-size: 46px; }
+  #goal { top: 64px; max-width: calc(100vw - 24px); font-size: 12px; }
+  #hud-left .chip, #hud-right .chip { padding: 6px 9px; }
+  #clock .sun { width: 50px; }
+  #money { min-width: 0; font-size: 18px; }
+  #tips { display: none !important; }
+  #recipes { width: 220px; }
+  .sumgrid { grid-template-columns: 1fr; }
+  #bottom { bottom: 150px; max-width: calc(100vw - 24px); }
+  #hud-left { gap: 6px; } #hud-right { gap: 6px; }
+  #clock .sun, #bookbtn { display: none; }
+  #rep { font-size: 0; gap: 0; } #rep b { font-size: 14px; } #rep b::before { content: '★ '; color: #e0a100; }
+  #day { font-size: 16px; }
+  .iconbtn { width: 36px; }
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="overlay"></div>
+
+<div id="loading"><div>Order Up!</div><div class="lb"><i id="loadbar"></i></div><div id="loadmsg" style="font:500 14px Rubik,sans-serif;opacity:.8">Warming up the grill…</div></div>
+
+<div id="hud">
+  <div id="hud-left">
+    <div class="chip"><div id="day">Day 1</div></div>
+    <div class="chip" id="clock"><span id="time">11:00</span><div class="sun"><i id="sunbar"></i></div></div>
+  </div>
+  <div class="chip" id="goal"><span class="lbl">Goal</span><span id="goaltext"></span><span class="rw" id="goalrw"></span></div>
+  <div id="hud-right">
+    <div class="chip" id="rep"></div>
+    <div class="chip" id="money">$0</div>
+    <button class="iconbtn" id="speed" title="Fast-forward (F)">⏩</button>
+    <button class="iconbtn" id="bookbtn" title="Recipes (R)">📖</button>
+    <button class="iconbtn" id="pausebtn" title="Menu (Esc)">☰</button>
+  </div>
+  <div id="toasts"></div>
+  <div class="chip" id="tips"></div>
+  <div class="chip" id="recipes"></div>
+  <div id="bottom"><div class="chip" id="held"></div><div class="chip" id="hint"></div></div>
+  <div id="prepbar"><button class="btn alt" id="shopbtn">🛒 Shop</button><button class="btn go" id="openbtn">Open the doors ▶</button></div>
+</div>
+
+<div id="touch"><div id="stick"><i></i></div><button id="actbtn">USE</button></div>
+
+<div class="modal show" id="title">
+  <div class="card">
+    <div>
+      <h1>Order Up!</h1>
+      <p class="tag">Your own little restaurant. Seat the guests, take their orders, cook every dish, run the plates and wash up. Do it all yourself, then hire a crew, buy robots and automate your way to the <b>Golden Spoon</b>.</p>
+      <div class="row">
+        <button class="btn go" id="playbtn">Play</button>
+        <button class="btn alt" id="newbtn" style="display:none">New game</button>
+      </div>
+      <div class="keys"><span class="kbd">WASD</span>move &nbsp; <span class="kbd">E</span>/<span class="kbd">Space</span> use &nbsp; <span class="kbd">R</span>recipes &nbsp; <span class="kbd">Esc</span>menu<br>Or click/tap anything to walk there and use it.</div>
+    </div>
+    <div id="skinpanel">
+      <h3>Your chef 🎨 <small style="font-weight:500;color:var(--muted)">any Minecraft skin works</small></h3>
+      <canvas id="skinprev" width="300" height="300"></canvas>
+      <div class="field"><input id="mcname" placeholder="Minecraft username" maxlength="16" autocomplete="off" spellcheck="false"><button class="btn small" id="mcfetch">Get skin</button></div>
+      <div class="field" style="justify-content:space-between">
+        <span class="btn small alt filebtn">Upload skin PNG<input type="file" id="skinfile" accept="image/png"></span>
+        <button class="btn small alt" id="skinreset">Default chef</button>
+      </div>
+      <div id="skinmsg"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="fridge"><div class="card"><button class="x" data-close>✕</button><h2>Fridge</h2><p class="sub">Grab one ingredient. Number keys work too.</p><div class="grid" id="fridgegrid"></div></div></div>
+<div class="modal" id="shop"><div class="card"><button class="x" data-close>✕</button>
+  <div class="shopbar"><h2 style="margin:0">Shop</h2><span class="wallet" id="wallet"></span></div>
+  <div class="tabs" id="tabs"></div><div class="items" id="shopitems"></div></div></div>
+<div class="modal" id="summary"><div class="card" id="sumcard"></div></div>
+<div class="modal" id="pause"><div class="card" style="max-width:420px;text-align:center">
+  <h2>Paused</h2><p class="sub">Your game saves at the end of every day.</p>
+  <div style="display:grid;gap:10px">
+    <button class="btn go" id="resume">Resume</button>
+    <button class="btn alt" id="musicbtn">Music: on</button>
+    <button class="btn alt" id="sfxbtn">Sound: on</button>
+    <button class="btn alt" id="skinbtn">Change chef skin</button>
+    <button class="btn alt" id="quitbtn">Title screen</button>
+  </div></div></div>
+<div class="modal" id="win"><div class="card" style="max-width:520px;text-align:center">
+  <div style="font-size:80px">🥄✨</div><h2>The Golden Spoon!</h2>
+  <p>Critics across town agree: yours is the best restaurant in the city. You started with one grill and a dream. Now look at it.</p>
+  <p class="sub">Keep playing as long as you like. There's always a busier Friday.</p>
+  <button class="btn go" data-close>Keep cooking</button></div></div>
+
+<script>
+// local test runs only: report load/runtime errors to the test server
+if (location.hostname === '127.0.0.1') {
+  const rep = m => fetch('/__results', { method: 'POST', body: 'ERROR ' + m }).catch(() => {});
+  addEventListener('error', e => rep((e.message || 'resource') + ' @ ' + (e.filename || e.target?.src || '') + ':' + (e.lineno || '')), true);
+  addEventListener('unhandledrejection', e => rep('rejection ' + (e.reason?.stack || e.reason)));
+}
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

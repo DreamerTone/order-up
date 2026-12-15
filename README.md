@@ -1,0 +1,33 @@
+# Order Up!
+
+A 3D restaurant sim that runs in the browser. You start alone: seat guests, take orders, cook every dish, run plates, collect the bill and wash up. Profits buy new recipes, kitchen gear, tables and decor, then staff (host, waiters, dishwasher, line cooks), then automation (table tablets, smart timers, auto-chopper, dish machine, Robo-Runner, Robo-Chef). The goal is the Golden Spoon: a 4.7-star reputation and a $2,000 day.
+
+Your chef can wear any Minecraft skin: type a Java username (works when hosted on a normal website such as GitHub Pages) or upload a 64x64 / 64x32 skin PNG. Classic and slim arms are both supported.
+
+## Play
+
+Any static web server works, for example:
+
+```
+python -m http.server 8000
+```
+
+Then open http://localhost:8000. Opening `index.html` straight from disk doesn't work, because browsers block ES modules on `file://`.
+
+Controls: **WASD**/arrows to move, **E**/**Space** to use, **R** for recipes, **F** to fast-forward once you have staff, **Esc** for the menu. You can also click or tap anything to walk there and use it. Phones get a joystick and a USE button.
+
+## Code
+
+| File | What it does |
+|---|---|
+| `js/data.js` | All content: ingredients, recipes, dishes, layout, shop, staff, goals |
+| `js/sim.js` | The whole simulation: stations, plates, guests, staff AI, economy (no rendering) |
+| `js/path.js` | Grid A* |
+| `js/world.js` | three.js renderer and the in-world speech bubbles |
+| `js/skin.js` | Minecraft-skin characters, procedural skins, username lookup |
+| `js/ui.js`, `js/main.js` | HUD, shop, summary, input, saving |
+| `js/audio.js` | Synthesised sound effects and music |
+| `js/tests.js` | In-browser tests: open `index.html?test=1` |
+| `assets/build_assets.py` | Blender script that builds every model in `assets/models/` |
+
+The game saves to `localStorage` at the end of each day.
